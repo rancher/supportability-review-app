@@ -1,0 +1,85 @@
+import { NORMAN } from '@shell/config/types';
+import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
+
+// The operator's bundle store, reached through the local cluster's service proxy.
+export const BUNDLE_STORE_URL =
+  '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-bundle-app-frontend-service:80/proxy/';
+
+// Set on the ReviewBundles created by the Health & Compliance Engine, so the page
+// can tell its runs apart from the bundles created on the Review Bundles page.
+export const HEALTH_CHECK_LABEL = 'sr.cattle.io/source';
+export const HEALTH_CHECK_LABEL_VALUE = 'health-engine';
+
+export const DEFAULT_SONOBUOY_NAMESPACE = 'sonobuoy';
+
+export function bundleDataUrl(name: string): string {
+  return `${BUNDLE_STORE_URL}?key=${encodeURIComponent(name)}&type=data`;
+}
+
+// A token for the collector to reach Rancher; the operator rejects bundles without one.
+export async function createApiToken(store: any): Promise<string> {
+  const maxTTLMsec = 4 * 60 * 60 * 1000; // 4 hours
+
+  const token = await store.dispatch('rancher/create', {
+    type: NORMAN.TOKEN,
+    ttl: maxTTLMsec,
+    description: 'Support Assistant'
+  });
+
+  const created = await token.save();
+
+  return created.token;
+}
+
+async function getJson(url: string): Promise<any> {
+  const response = await fetch(url, {
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json'
+    }
+  });
+
+  if (!response.ok) {
+    throw new Error(`HTTP error! Status: ${response.status}`);
+  }
+
+  return response.json();
+}
+
+export async function getServerUrl(): Promise<string> {
+  return (await getJson('/v3/settings/server-url')).value;
+}
+
+// Non-Prime installations can only collect from the local cluster.
+export async function isRancherPrime(): Promise<boolean> {
+  return (await getJson('/rancherversion')).RancherPrime !== 'false';
+}
+
+// Starts a full collection and analysis, the same as Create on the Review Bundles page,
+// of every cluster (local only on non-Prime installations).
+export async function createHealthCheckBundle(store: any): Promise<any> {
+  const [token, hostName, prime] = await Promise.all([createApiToken(store), getServerUrl(), isRancherPrime()]);
+
+  const bundle = await store.dispatch('management/create', {
+    type: SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE,
+    metadata: {
+      generateName: 'health-check-',
+      labels: { [HEALTH_CHECK_LABEL]: HEALTH_CHECK_LABEL_VALUE }
+    },
+    spec: {
+      // Empty: the analyzer reports every collected cluster, not only local
+      analyzeClusters: [],
+      collectClusters: prime ? [] : ['local'],
+      sonobuoyNamespace: DEFAULT_SONOBUOY_NAMESPACE,
+      httpProxy: '',
+      httpsProxy: '',
+      noProxy: '',
+      enablePrivileged: false,
+      enableDataObfuscation: false,
+      hostName,
+      token
+    }
+  });
+
+  return bundle.save();
+}

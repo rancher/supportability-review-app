@@ -25,6 +25,7 @@ sr:
     titleDashboard: Support Assistant Dashboard
     sr.cattle.io.reviewbundle: Review Bundles
     clusterSummary: Manager & Cluster Summary
+    healthEngine: Health & Compliance Engine
     logDownloads: Log Downloads
     basic: Basic
     advanced: Advanced
@@ -124,6 +125,46 @@ sr:
       support: K8s Support
       certExpiry: Cert Expiry
       upgradeWarning: Pre-upgrade Warnings
+  healthEngine:
+    title: Health & Compliance Engine
+    run: Run Check Now
+    export: Export JSON
+    runFailed: Failed to start the health check
+    pending: The health check is waiting for another collection to finish.
+    running: The health check is collecting and analyzing data from the clusters. This can take a while.
+    failed: 'The last health check failed: { message }'
+    reportFailed: 'Failed to load the health check results: { error }'
+    clusterError: '{ cluster }: { error }'
+    lastScan: 'Last Scan:'
+    never: Never
+    schedule: 'Schedule:'
+    manualOnly: Manual Only
+    firstRun: The results are shown here when the health check finishes.
+    noResults: No health check has been run yet. Click Run Check Now to collect and analyze data from the clusters.
+    noFindings: No findings match the selected filters.
+    expandAll: Expand All
+    collapseAll: Collapse All
+    filter:
+      errorHigh: 'Error (High) ({ count })'
+      errorMedium: 'Error (Medium) ({ count })'
+      errorLow: 'Error (Low) ({ count })'
+      warning: 'Warnings ({ count })'
+      passed: 'Passed ({ count })'
+    severity:
+      errorHigh: Error (High)
+      errorMedium: Error (Medium)
+      errorLow: Error (Low)
+      warning: Warning
+      passed: Passed
+    columns:
+      severity: Severity
+      title: Finding Title
+      category: Category
+      clusters: Affected Cluster(s)
+    details:
+      check: Check
+      remediation: Remediation
+      nodes: 'Nodes ({ cluster })'
   logDownloads:
     title: Log Downloads
     banner: Log bundles are collected by a temporary pod on each node and streamed to your browser through the Rancher proxy. Nothing is sent outside your Rancher environment.

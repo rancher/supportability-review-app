@@ -1,0 +1,574 @@
+<script>
+import { MANAGEMENT } from '@shell/config/types';
+import Loading from '@shell/components/Loading';
+import DateFormatter from '@shell/components/formatter/Date';
+import Markdown from '@shell/components/Markdown';
+import { Banner } from '@components/Banner';
+import { BadgeState } from '@components/BadgeState';
+import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
+import {
+  HEALTH_CHECK_LABEL,
+  HEALTH_CHECK_LABEL_VALUE,
+  bundleDataUrl,
+  createHealthCheckBundle
+} from '../utils/review-bundle';
+import { SEVERITIES, buildFindings, clusterErrors } from '../utils/health-findings';
+
+const SEVERITY_COLORS = {
+  errorHigh: 'bg-error',
+  errorMedium: 'bg-error',
+  errorLow: 'bg-error',
+  warning: 'bg-warning',
+  passed: 'bg-success'
+};
+
+function createdAt(bundle) {
+  return Date.parse(bundle.metadata?.creationTimestamp) || 0;
+}
+
+// The operator's status.display.state; a bundle it has not picked up yet has none
+function bundleState(bundle) {
+  return bundle.status?.display?.state || 'pending';
+}
+
+export default {
+  name: 'HealthEnginePage',
+
+  components: {
+    Loading,
+    DateFormatter,
+    Banner,
+    BadgeState,
+    Markdown
+  },
+
+  data() {
+    return {
+      schemaMissing: false,
+      starting: false,
+      // The analyzer report of `reportBundleId`
+      report: null,
+      reportBundleId: null,
+      reportError: null,
+      loadingReport: false,
+      filters: { errorHigh: true, errorMedium: true, errorLow: true, warning: true, passed: false },
+      expanded: {}
+    };
+  },
+
+  async fetch() {
+    if (!this.$store.getters['management/schemaFor'](SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE)) {
+      this.schemaMissing = true;
+
+      return;
+    }
+
+    await Promise.all([
+      this.$store.dispatch('management/findAll', { type: SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE }),
+      this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER }).catch(() => [])
+    ]);
+  },
+
+  computed: {
+    // Read from the store, so the state of a run updates through the websocket watch
+    healthBundles() {
+      const all = this.$store.getters['management/all'](SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE) || [];
+
+      return all
+        .filter((b) => b.metadata?.labels?.[HEALTH_CHECK_LABEL] === HEALTH_CHECK_LABEL_VALUE)
+        .sort((a, b) => createdAt(b) - createdAt(a));
+    },
+
+    latestBundle() {
+      return this.healthBundles[0] || null;
+    },
+
+    latestState() {
+      return this.latestBundle ? bundleState(this.latestBundle) : null;
+    },
+
+    isRunning() {
+      return this.latestState === 'pending' || this.latestState === 'running';
+    },
+
+    latestFailed() {
+      return this.latestState === 'error';
+    },
+
+    // The newest run with results; an older one while a new run is in progress or failed
+    reportBundle() {
+      return this.healthBundles.find((b) => bundleState(b) === 'completed') || null;
+    },
+
+    lastScan() {
+      const bundle = this.reportBundle;
+
+      return bundle ? bundle.status?.timestamp || bundle.metadata?.creationTimestamp : null;
+    },
+
+    clusterNames() {
+      const out = {};
+
+      for (const c of this.$store.getters['management/all'](MANAGEMENT.CLUSTER) || []) {
+        out[c.id] = c.nameDisplay || c.id;
+      }
+
+      return out;
+    },
+
+    findings() {
+      return buildFindings(this.report);
+    },
+
+    errors() {
+      return clusterErrors(this.report);
+    },
+
+    counts() {
+      const out = { errorHigh: 0, errorMedium: 0, errorLow: 0, warning: 0, passed: 0 };
+
+      for (const f of this.findings) {
+        out[f.severity]++;
+      }
+
+      return out;
+    },
+
+    visibleFindings() {
+      return this.findings.filter((f) => this.filters[f.severity]);
+    },
+
+    // Of the rows shown by the filters
+    allExpanded() {
+      return this.visibleFindings.length > 0 && this.visibleFindings.every((f) => this.expanded[f.key]);
+    }
+  },
+
+  watch: {
+    'reportBundle.id': {
+      handler(id) {
+        if (id && id !== this.reportBundleId) {
+          this.loadReport(id);
+        }
+      },
+      immediate: true
+    }
+  },
+
+  methods: {
+    async loadReport(id) {
+      this.loadingReport = true;
+      this.reportError = null;
+
+      try {
+        const response = await fetch(bundleDataUrl(id));
+
+        if (!response.ok) {
+          throw new Error(`HTTP error! Status: ${response.status}`);
+        }
+
+        this.report = await response.json();
+        this.reportBundleId = id;
+        this.expanded = {};
+      } catch (err) {
+        console.error('Failed to load the health check report:', err);
+        this.reportError = err.message || String(err);
+      } finally {
+        this.loadingReport = false;
+      }
+    },
+
+    async runCheck() {
+      this.starting = true;
+
+      try {
+        await createHealthCheckBundle(this.$store);
+      } catch (err) {
+        this.$store.dispatch('growl/fromError', { title: this.t('sr.healthEngine.runFailed'), err }, { root: true });
+      } finally {
+        this.starting = false;
+      }
+    },
+
+    exportJson() {
+      const blob = new Blob([JSON.stringify(this.report, null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+
+      link.href = URL.createObjectURL(blob);
+      link.download = `${this.reportBundleId}.json`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    },
+
+    toggleFilter(severity) {
+      this.filters[severity] = !this.filters[severity];
+    },
+
+    toggleRow(key) {
+      this.expanded = { ...this.expanded, [key]: !this.expanded[key] };
+    },
+
+    toggleAll() {
+      if (this.allExpanded) {
+        this.expanded = {};
+      } else {
+        this.expanded = Object.fromEntries(this.visibleFindings.map((f) => [f.key, true]));
+      }
+    },
+
+    clusterName(id) {
+      return this.clusterNames[id] || id;
+    },
+
+    severityColor(severity) {
+      return SEVERITY_COLORS[severity];
+    }
+  },
+
+  SEVERITIES
+};
+</script>
+
+<template>
+  <Loading v-if="$fetchState.pending" />
+  <div v-else class="sr-health-engine">
+    <div class="header">
+      <h1>{{ t('sr.healthEngine.title', {}, true) }}</h1>
+      <div v-if="!schemaMissing" class="actions">
+        <button
+          type="button"
+          class="btn role-secondary"
+          :disabled="!report"
+          data-testid="sr-health-engine-export"
+          @click="exportJson">
+          {{ t('sr.healthEngine.export') }}
+        </button>
+        <button
+          type="button"
+          class="btn role-primary"
+          :disabled="starting || isRunning"
+          data-testid="sr-health-engine-run"
+          @click="runCheck">
+          <i v-if="starting || isRunning" class="icon icon-spinner icon-spin" />
+          {{ t('sr.healthEngine.run') }}
+        </button>
+      </div>
+    </div>
+
+    <Banner v-if="schemaMissing" color="warning">
+      <div v-clean-html="t('product.notInstalledOrNoSchema', {}, true)" />
+    </Banner>
+
+    <template v-else>
+      <Banner v-if="isRunning" color="info" data-testid="sr-health-engine-running">
+        <span v-if="latestState === 'pending'">{{ t('sr.healthEngine.pending') }}</span>
+        <span v-else>{{ t('sr.healthEngine.running') }}</span>
+        <router-link :to="latestBundle.detailLocation" class="bundle-link">
+          {{ latestBundle.metadata.name }}
+        </router-link>
+      </Banner>
+      <Banner v-else-if="latestFailed" color="error" data-testid="sr-health-engine-failed">
+        {{ t('sr.healthEngine.failed', { message: latestBundle.status.display.message || '' }) }}
+        <router-link :to="latestBundle.detailLocation" class="bundle-link">
+          {{ latestBundle.metadata.name }}
+        </router-link>
+      </Banner>
+
+      <div class="controls">
+        <div class="scan-info">
+          <i class="icon icon-clock" />
+          {{ t('sr.healthEngine.lastScan') }}
+          <strong v-if="lastScan"><DateFormatter :value="lastScan" /></strong>
+          <strong v-else>{{ t('sr.healthEngine.never') }}</strong>
+          <span class="separator">|</span>
+          {{ t('sr.healthEngine.schedule') }}
+          <strong>{{ t('sr.healthEngine.manualOnly') }}</strong>
+          <template v-if="reportBundle">
+            <span class="separator">|</span>
+            <router-link :to="reportBundle.detailLocation">{{ reportBundle.metadata.name }}</router-link>
+          </template>
+        </div>
+        <div v-if="report" class="filter-group">
+          <button
+            v-for="s in $options.SEVERITIES"
+            :key="s"
+            type="button"
+            class="filter-pill"
+            :class="[s, { active: filters[s] }]"
+            :data-testid="`sr-health-engine-filter-${s}`"
+            @click="toggleFilter(s)">
+            {{ t(`sr.healthEngine.filter.${s}`, { count: counts[s] }) }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm role-secondary"
+            :disabled="!visibleFindings.length"
+            data-testid="sr-health-engine-toggle-all"
+            @click="toggleAll">
+            <i class="icon" :class="allExpanded ? 'icon-chevron-up' : 'icon-chevron-down'" />
+            {{ t(allExpanded ? 'sr.healthEngine.collapseAll' : 'sr.healthEngine.expandAll') }}
+          </button>
+        </div>
+      </div>
+
+      <Banner v-if="reportError" color="error">
+        {{ t('sr.healthEngine.reportFailed', { error: reportError }) }}
+      </Banner>
+      <Banner v-for="e in errors" :key="e.clusterId" color="warning">
+        {{ t('sr.healthEngine.clusterError', { cluster: clusterName(e.clusterId), error: e.error }) }}
+      </Banner>
+
+      <div v-if="loadingReport && !report" class="empty">
+        <i class="icon icon-spinner icon-spin" />
+      </div>
+      <div v-else-if="!report && !reportError" class="empty" data-testid="sr-health-engine-empty">
+        {{ t(isRunning ? 'sr.healthEngine.firstRun' : 'sr.healthEngine.noResults') }}
+      </div>
+      <table v-else-if="report" class="findings" data-testid="sr-health-engine-table">
+        <thead>
+          <tr>
+            <th class="col-toggle" />
+            <th>{{ t('sr.healthEngine.columns.severity') }}</th>
+            <th>{{ t('sr.healthEngine.columns.title') }}</th>
+            <th>{{ t('sr.healthEngine.columns.category') }}</th>
+            <th>{{ t('sr.healthEngine.columns.clusters') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="!visibleFindings.length">
+            <td colspan="5" class="text-muted">{{ t('sr.healthEngine.noFindings') }}</td>
+          </tr>
+          <template v-for="f in visibleFindings" :key="f.key">
+            <tr class="finding-row" @click="toggleRow(f.key)">
+              <td class="col-toggle">
+                <i class="icon" :class="expanded[f.key] ? 'icon-chevron-down' : 'icon-chevron-right'" />
+              </td>
+              <td>
+                <BadgeState
+                  class="badge-compat"
+                  :color="severityColor(f.severity)"
+                  :label="t(`sr.healthEngine.severity.${f.severity}`)" />
+              </td>
+              <td class="finding-title">{{ f.title }}</td>
+              <td>{{ f.category }}</td>
+              <td>
+                <code v-for="c in f.clusters" :key="c.clusterId" class="cluster">{{ clusterName(c.clusterId) }}</code>
+              </td>
+            </tr>
+            <tr v-if="expanded[f.key]" class="details-row">
+              <td colspan="5">
+                <dl>
+                  <dt>{{ t('sr.healthEngine.details.check') }}</dt>
+                  <dd>
+                    {{ f.checkId }}
+                    <span v-if="f.group" class="text-muted">— {{ f.group }}</span>
+                  </dd>
+                  <template v-if="f.remediation">
+                    <dt>{{ t('sr.healthEngine.details.remediation') }}</dt>
+                    <dd class="remediation"><Markdown :value="f.remediation" /></dd>
+                  </template>
+                  <template v-for="c in f.clusters" :key="c.clusterId">
+                    <template v-if="c.nodes && c.nodes.length">
+                      <dt>{{ t('sr.healthEngine.details.nodes', { cluster: clusterName(c.clusterId) }) }}</dt>
+                      <dd>
+                        <code v-for="n in c.nodes" :key="n" class="cluster">{{ n }}</code>
+                      </dd>
+                    </template>
+                  </template>
+                </dl>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </template>
+  </div>
+</template>
+
+<style lang="scss" scoped>
+.sr-health-engine {
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+
+    h1 {
+      margin: 0;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+    }
+  }
+
+  .bundle-link {
+    margin-left: 6px;
+    font-weight: bold;
+  }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: var(--border-radius) var(--border-radius) 0 0;
+    background-color: var(--box-bg);
+  }
+
+  .scan-info {
+    font-size: 13px;
+    color: var(--muted);
+
+    .separator {
+      margin: 0 8px;
+    }
+  }
+
+  .filter-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .filter-pill {
+    padding: 4px 12px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    font-size: 12px;
+    cursor: pointer;
+    color: var(--muted);
+    background: transparent;
+
+    // Filled with the same colors as the Severity badges: yellow text on the light
+    // theme's white background is hard to read.
+    &.active.errorHigh,
+    &.active.errorMedium,
+    &.active.errorLow {
+      color: var(--on-error-banner, var(--error-text));
+      background: var(--error-badge, var(--error));
+      border-color: var(--error-badge, var(--error));
+    }
+
+    &.active.warning {
+      color: var(--on-warning-banner, var(--warning-text));
+      background: var(--warning-badge, var(--warning));
+      border-color: var(--warning-badge, var(--warning));
+    }
+
+    &.active.passed {
+      color: var(--on-success-banner, var(--success-text));
+      background: var(--success-badge, var(--success));
+      border-color: var(--success-badge, var(--success));
+    }
+  }
+
+  .empty {
+    padding: 30px;
+    text-align: center;
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+
+  .findings {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid var(--border);
+
+    th,
+    td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      font-size: 12px;
+      color: var(--muted);
+      background-color: var(--sortable-table-header-bg, var(--box-bg));
+    }
+
+    .col-toggle {
+      width: 30px;
+      color: var(--muted);
+    }
+
+    .finding-row {
+      cursor: pointer;
+
+      &:hover {
+        background-color: var(--sortable-table-hover-bg, var(--box-bg));
+      }
+    }
+
+    .finding-title {
+      font-weight: bold;
+    }
+
+    .details-row > td {
+      background-color: var(--box-bg);
+    }
+
+    dl {
+      margin: 0 0 0 30px;
+
+      dt {
+        margin-top: 8px;
+        font-size: 12px;
+        font-weight: bold;
+        color: var(--muted);
+        text-transform: uppercase;
+
+        &:first-child {
+          margin-top: 0;
+        }
+      }
+
+      dd {
+        margin: 2px 0 0;
+      }
+    }
+
+    // The Markdown component shows a Loading overlay until marked is loaded; keep it inside the cell
+    .remediation {
+      position: relative;
+
+      :deep(p) {
+        margin: 0 0 6px;
+      }
+
+      :deep(p:last-child) {
+        margin-bottom: 0;
+      }
+    }
+  }
+
+  .cluster {
+    display: inline-block;
+    margin: 0 6px 4px 0;
+  }
+
+  // The bundled BadgeState colors via `--*-badge` / `--on-*-banner`, which only Rancher 2.13+ themes define.
+  .badge-compat.bg-error {
+    color: var(--on-error-banner, var(--error-text));
+    background: var(--error-badge, var(--error));
+  }
+
+  .badge-compat.bg-warning {
+    color: var(--on-warning-banner, var(--warning-text));
+    background: var(--warning-badge, var(--warning));
+  }
+
+  .badge-compat.bg-success {
+    color: var(--on-success-banner, var(--success-text));
+    background: var(--success-badge, var(--success));
+  }
+}
+</style>
