@@ -9,6 +9,7 @@ import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
 import {
   HEALTH_CHECK_LABEL,
   HEALTH_CHECK_LABEL_VALUE,
+  HEALTH_CHECK_KEEP,
   bundleDataUrl,
   createHealthCheckBundle
 } from '../utils/review-bundle';
@@ -46,6 +47,7 @@ export default {
     return {
       schemaMissing: false,
       starting: false,
+      pruning: false,
       // The analyzer report of `reportBundleId`
       report: null,
       reportBundleId: null,
@@ -149,6 +151,7 @@ export default {
       handler(id) {
         if (id && id !== this.reportBundleId) {
           this.loadReport(id);
+          this.pruneBundles();
         }
       },
       immediate: true
@@ -156,6 +159,32 @@ export default {
   },
 
   methods: {
+    // Keeps the newest HEALTH_CHECK_KEEP runs once a run completes (or the page is opened
+    // after one did). Only the bundles created by this page are touched, and never one
+    // that is still collecting.
+    async pruneBundles() {
+      if (this.pruning) {
+        return;
+      }
+      this.pruning = true;
+
+      try {
+        const old = this.healthBundles
+          .slice(HEALTH_CHECK_KEEP)
+          .filter((b) => !['pending', 'running'].includes(bundleState(b)));
+
+        await Promise.all(
+          old.map((b) =>
+            b.remove().catch((err) => {
+              console.error(`Failed to delete the old health check ${b.metadata.name}:`, err);
+            })
+          )
+        );
+      } finally {
+        this.pruning = false;
+      }
+    },
+
     async loadReport(id) {
       this.loadingReport = true;
       this.reportError = null;

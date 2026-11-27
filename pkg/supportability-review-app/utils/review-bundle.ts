@@ -12,6 +12,10 @@ export const HEALTH_CHECK_LABEL_VALUE = 'health-engine';
 
 export const DEFAULT_SONOBUOY_NAMESPACE = 'sonobuoy';
 
+// How many Health & Compliance Engine runs are kept; older ones are deleted, which
+// also makes the operator delete their data from the bundle store.
+export const HEALTH_CHECK_KEEP = 5;
+
 export function bundleDataUrl(name: string): string {
   return `${BUNDLE_STORE_URL}?key=${encodeURIComponent(name)}&type=data`;
 }
