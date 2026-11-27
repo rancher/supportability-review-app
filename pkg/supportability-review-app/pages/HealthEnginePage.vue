@@ -7,13 +7,16 @@ import ShellSelect from '@shell/components/form/Select';
 import { Banner } from '@components/Banner';
 import { BadgeState } from '@components/BadgeState';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
+import HealthSettingsPanel from '../components/HealthSettingsPanel.vue';
 import {
   HEALTH_CHECK_LABEL,
   HEALTH_CHECK_LABEL_VALUE,
   HEALTH_CHECK_KEEP,
   bundleDataUrl,
-  createHealthCheckBundle
+  createHealthCheckBundle,
+  isRancherPrime
 } from '../utils/review-bundle';
+import { DEFAULT_HEALTH_SETTINGS, loadHealthSettings, saveHealthSettings } from '../utils/health-settings';
 import { SEVERITIES, buildFindings, clusterErrors } from '../utils/health-findings';
 
 // The names of the user's date and time format preferences (DATE_FORMAT and TIME_FORMAT
@@ -46,7 +49,8 @@ export default {
     Banner,
     BadgeState,
     Markdown,
-    ShellSelect
+    ShellSelect,
+    HealthSettingsPanel
   },
 
   data() {
@@ -54,6 +58,16 @@ export default {
       schemaMissing: false,
       starting: false,
       pruning: false,
+      settings: { ...DEFAULT_HEALTH_SETTINGS },
+      // Why the settings could not be read; the defaults are used meanwhile
+      settingsError: null,
+      showSettings: false,
+      // null, 'saving', 'saved' or 'error', shown in the Settings panel
+      settingsSaveStatus: null,
+      settingsSaveError: null,
+      // Settings changed while a save was in flight, saved after it
+      pendingSettings: null,
+      isPrime: true,
       // The run picked in the Scan selector; null follows the newest completed run
       selectedBundleId: null,
       // The analyzer report of `reportBundleId`
@@ -75,7 +89,20 @@ export default {
 
     await Promise.all([
       this.$store.dispatch('management/findAll', { type: SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE }),
-      this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER }).catch(() => [])
+      this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER }).catch(() => []),
+      loadHealthSettings(this.$store.dispatch)
+        .then((settings) => {
+          this.settings = settings;
+        })
+        .catch((err) => {
+          console.error('Failed to load the health check settings:', err);
+          this.settingsError = err?.message || String(err);
+        }),
+      isRancherPrime()
+        .then((prime) => {
+          this.isPrime = prime;
+        })
+        .catch((err) => console.error('Failed to read the Rancher version:', err))
     ]);
   },
 
@@ -153,6 +180,28 @@ export default {
       }
 
       return out;
+    },
+
+    clusterOptions() {
+      return Object.entries(this.clusterNames)
+        .map(([value, label]) => ({ label, value }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+    },
+
+    // The selected clusters that still exist
+    selectedClusters() {
+      return this.settings.collectClusters.filter((id) => this.clusterNames[id]);
+    },
+
+    clustersSummary() {
+      if (!this.isPrime) {
+        return this.clusterName('local');
+      }
+      if (!this.settings.collectClusters.length) {
+        return this.t('sr.healthEngine.settings.allClustersShort');
+      }
+
+      return this.selectedClusters.map((id) => this.clusterName(id)).join(', ') || '—';
     },
 
     findings() {
@@ -256,12 +305,56 @@ export default {
       this.starting = true;
 
       try {
-        await createHealthCheckBundle(this.$store);
+        // Every cluster selected in the settings has been removed since
+        if (this.isPrime && this.settings.collectClusters.length && !this.selectedClusters.length) {
+          throw new Error(this.t('sr.healthEngine.settings.noClusters'));
+        }
+
+        await createHealthCheckBundle(this.$store, this.selectedClusters);
       } catch (err) {
         this.$store.dispatch('growl/fromError', { title: this.t('sr.healthEngine.runFailed'), err }, { root: true });
       } finally {
         this.starting = false;
       }
+    },
+
+    toggleSettings() {
+      this.showSettings = !this.showSettings;
+
+      // Don't carry "Saved" over to the next time the panel is opened
+      if (this.settingsSaveStatus === 'saved') {
+        this.settingsSaveStatus = null;
+      }
+    },
+
+    // Called by the Settings panel on every (debounced) change. The page uses the new
+    // settings right away; saves run one at a time, the newest change last.
+    async saveSettings(settings) {
+      this.settings = settings;
+      this.pendingSettings = settings;
+
+      if (this.settingsSaveStatus === 'saving') {
+        return;
+      }
+
+      this.settingsSaveStatus = 'saving';
+
+      while (this.pendingSettings) {
+        const next = this.pendingSettings;
+
+        this.pendingSettings = null;
+
+        try {
+          await saveHealthSettings(this.$store.dispatch, next);
+          this.settingsError = null;
+          this.settingsSaveError = null;
+        } catch (err) {
+          console.error('Failed to save the health check settings:', err);
+          this.settingsSaveError = err?.message || String(err);
+        }
+      }
+
+      this.settingsSaveStatus = this.settingsSaveError ? 'error' : 'saved';
     },
 
     exportJson() {
@@ -312,6 +405,15 @@ export default {
         <button
           type="button"
           class="btn role-secondary"
+          :class="{ active: showSettings }"
+          data-testid="sr-health-engine-settings-toggle"
+          @click="toggleSettings">
+          <i class="icon icon-gear" />
+          {{ t('sr.healthEngine.settings.button') }}
+        </button>
+        <button
+          type="button"
+          class="btn role-secondary"
           :disabled="!report"
           data-testid="sr-health-engine-export"
           @click="exportJson">
@@ -334,6 +436,18 @@ export default {
     </Banner>
 
     <template v-else>
+      <HealthSettingsPanel
+        v-if="showSettings"
+        :value="settings"
+        :cluster-options="clusterOptions"
+        :is-prime="isPrime"
+        :save-status="settingsSaveStatus"
+        :save-error="settingsSaveError"
+        @change="saveSettings"
+        @close="showSettings = false" />
+      <Banner v-if="settingsError" color="warning">
+        {{ t('sr.healthEngine.settings.loadFailed', { error: settingsError }) }}
+      </Banner>
       <Banner v-if="isRunning" color="info" data-testid="sr-health-engine-running">
         <span v-if="latestState === 'pending'">{{ t('sr.healthEngine.pending') }}</span>
         <span v-else>{{ t('sr.healthEngine.running') }}</span>
@@ -365,6 +479,9 @@ export default {
           <span class="separator">|</span>
           {{ t('sr.healthEngine.schedule') }}
           <strong>{{ t('sr.healthEngine.manualOnly') }}</strong>
+          <span class="separator">|</span>
+          {{ t('sr.healthEngine.settings.clustersLabel') }}
+          <strong data-testid="sr-health-engine-clusters">{{ clustersSummary }}</strong>
           <template v-if="reportBundle">
             <span class="separator">|</span>
             <router-link :to="reportBundle.detailLocation">{{ reportBundle.metadata.name }}</router-link>
