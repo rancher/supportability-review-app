@@ -7,11 +7,12 @@ import Tolerations from '@shell/components/form/Tolerations';
 import LabeledSelect from '@shell/components/form/LabeledSelect.vue';
 import CreateEditView from '@shell/mixins/create-edit-view';
 import { _CREATE, _EDIT } from '@shell/config/query-params';
-import { MANAGEMENT, NORMAN } from '@shell/config/types';
+import { MANAGEMENT } from '@shell/config/types';
 import { Banner } from '@components/Banner';
 import { Checkbox } from '@components/Form/Checkbox';
 import LabeledInput from '@components/Form/LabeledInput/LabeledInput.vue';
 import TextAreaAutoGrow from '@components/Form/TextArea/TextAreaAutoGrow.vue';
+import { createApiToken } from '../utils/review-bundle';
 
 export default {
   name: 'ReviewBundleEditView',
@@ -185,18 +186,8 @@ export default {
     }
   },
   methods: {
-    async createApiToken() {
-      const maxTTLMsec = 4 * 60 * 60 * 1000; // 4 hours
-
-      const token = await this.$store.dispatch('rancher/create', {
-        type: NORMAN.TOKEN,
-        ttl: maxTTLMsec,
-        description: 'Support Assistant'
-      });
-
-      const created = await token.save();
-
-      return created.token;
+    createApiToken() {
+      return createApiToken(this.$store);
     },
     finishBundle(buttonDone) {
       if (this.mode === _CREATE) {
