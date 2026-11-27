@@ -1,8 +1,9 @@
 <script>
+import day from 'dayjs';
 import { MANAGEMENT } from '@shell/config/types';
 import Loading from '@shell/components/Loading';
-import DateFormatter from '@shell/components/formatter/Date';
 import Markdown from '@shell/components/Markdown';
+import ShellSelect from '@shell/components/form/Select';
 import { Banner } from '@components/Banner';
 import { BadgeState } from '@components/BadgeState';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
@@ -14,6 +15,11 @@ import {
   createHealthCheckBundle
 } from '../utils/review-bundle';
 import { SEVERITIES, buildFindings, clusterErrors } from '../utils/health-findings';
+
+// The names of the user's date and time format preferences (DATE_FORMAT and TIME_FORMAT
+// of @shell/store/prefs, which can't be imported here: it fails the extension's type check)
+const DATE_FORMAT = 'date-format';
+const TIME_FORMAT = 'time-format';
 
 const SEVERITY_COLORS = {
   errorHigh: 'bg-error',
@@ -37,10 +43,10 @@ export default {
 
   components: {
     Loading,
-    DateFormatter,
     Banner,
     BadgeState,
-    Markdown
+    Markdown,
+    ShellSelect
   },
 
   data() {
@@ -48,6 +54,8 @@ export default {
       schemaMissing: false,
       starting: false,
       pruning: false,
+      // The run picked in the Scan selector; null follows the newest completed run
+      selectedBundleId: null,
       // The analyzer report of `reportBundleId`
       report: null,
       reportBundleId: null,
@@ -97,15 +105,44 @@ export default {
       return this.latestState === 'error';
     },
 
-    // The newest run with results; an older one while a new run is in progress or failed
-    reportBundle() {
-      return this.healthBundles.find((b) => bundleState(b) === 'completed') || null;
+    // The runs with results, newest first; failed runs have none
+    completedBundles() {
+      return this.healthBundles.filter((b) => bundleState(b) === 'completed');
     },
 
-    lastScan() {
-      const bundle = this.reportBundle;
+    // The newest run with results; an older one while a new run is in progress or failed
+    latestCompleted() {
+      return this.completedBundles[0] || null;
+    },
 
-      return bundle ? bundle.status?.timestamp || bundle.metadata?.creationTimestamp : null;
+    // The run whose results are shown: the one picked in the selector, or the newest when
+    // none is picked or the picked one has been deleted
+    reportBundle() {
+      return this.completedBundles.find((b) => b.id === this.selectedBundleId) || this.latestCompleted;
+    },
+
+    scanOptions() {
+      const format = `${this.$store.getters['prefs/get'](DATE_FORMAT)} ${this.$store.getters['prefs/get'](TIME_FORMAT)}`;
+
+      return this.completedBundles.map((b, i) => {
+        const date = day(b.status?.timestamp || b.metadata?.creationTimestamp).format(format);
+
+        return {
+          label: i === 0 ? this.t('sr.healthEngine.latestScan', { date }) : date,
+          value: b.id
+        };
+      });
+    },
+
+    // Picking the newest run goes back to following the newest, so a run that completes
+    // later is shown
+    selectedScan: {
+      get() {
+        return this.reportBundle?.id || null;
+      },
+      set(id) {
+        this.selectedBundleId = id === this.latestCompleted?.id ? null : id;
+      }
     },
 
     clusterNames() {
@@ -151,6 +188,14 @@ export default {
       handler(id) {
         if (id && id !== this.reportBundleId) {
           this.loadReport(id);
+        }
+      },
+      immediate: true
+    },
+
+    'latestCompleted.id': {
+      handler(id) {
+        if (id) {
           this.pruneBundles();
         }
       },
@@ -306,9 +351,17 @@ export default {
       <div class="controls">
         <div class="scan-info">
           <i class="icon icon-clock" />
-          {{ t('sr.healthEngine.lastScan') }}
-          <strong v-if="lastScan"><DateFormatter :value="lastScan" /></strong>
+          {{ t('sr.healthEngine.scan') }}
+          <ShellSelect
+            v-if="scanOptions.length"
+            v-model:value="selectedScan"
+            class="scan-select"
+            :options="scanOptions"
+            :searchable="false"
+            :compact="true"
+            data-testid="sr-health-engine-scan" />
           <strong v-else>{{ t('sr.healthEngine.never') }}</strong>
+          <i v-if="loadingReport" class="icon icon-spinner icon-spin" />
           <span class="separator">|</span>
           {{ t('sr.healthEngine.schedule') }}
           <strong>{{ t('sr.healthEngine.manualOnly') }}</strong>
@@ -451,11 +504,19 @@ export default {
   }
 
   .scan-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
     font-size: 13px;
     color: var(--muted);
 
+    .scan-select {
+      width: 240px;
+    }
+
     .separator {
-      margin: 0 8px;
+      margin: 0 2px;
     }
   }
 

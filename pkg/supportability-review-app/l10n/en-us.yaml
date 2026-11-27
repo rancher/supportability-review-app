@@ -135,7 +135,8 @@ sr:
     failed: 'The last health check failed: { message }'
     reportFailed: 'Failed to load the health check results: { error }'
     clusterError: '{ cluster }: { error }'
-    lastScan: 'Last Scan:'
+    scan: 'Scan:'
+    latestScan: '{ date } (Latest)'
     never: Never
     schedule: 'Schedule:'
     manualOnly: Manual Only
