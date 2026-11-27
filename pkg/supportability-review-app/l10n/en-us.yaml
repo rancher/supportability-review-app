@@ -144,6 +144,20 @@ sr:
     noResults: No health check has been run yet. Click Run Check Now to collect and analyze data from the clusters.
     noFindings: No findings match the selected filters.
     expandAll: Expand All
+    settings:
+      button: Settings
+      title: Engine Settings
+      clusters: Cluster Selection
+      allClusters: All managed clusters
+      allClustersShort: All
+      clustersHint: Select which clusters the health check collects from and evaluates.
+      clustersLabel: 'Clusters:'
+      saving: Saving…
+      saved: Saved
+      saveFailed: 'Failed to save the settings: { error }'
+      clustersRequired: Select at least one cluster. Until then, the last saved selection is used.
+      loadFailed: 'The health check settings could not be read, so every cluster is checked: { error }'
+      noClusters: None of the clusters selected in Settings exist any more. Select clusters in Settings.
     collapseAll: Collapse All
     filter:
       errorHigh: 'Error (High) ({ count })'

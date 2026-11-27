@@ -60,8 +60,8 @@ export async function isRancherPrime(): Promise<boolean> {
 }
 
 // Starts a full collection and analysis, the same as Create on the Review Bundles page,
-// of every cluster (local only on non-Prime installations).
-export async function createHealthCheckBundle(store: any): Promise<any> {
+// of `collectClusters` (every cluster when empty; local only on non-Prime installations).
+export async function createHealthCheckBundle(store: any, collectClusters: string[] = []): Promise<any> {
   const [token, hostName, prime] = await Promise.all([createApiToken(store), getServerUrl(), isRancherPrime()]);
 
   const bundle = await store.dispatch('management/create', {
@@ -73,7 +73,7 @@ export async function createHealthCheckBundle(store: any): Promise<any> {
     spec: {
       // Empty: the analyzer reports every collected cluster, not only local
       analyzeClusters: [],
-      collectClusters: prime ? [] : ['local'],
+      collectClusters: prime ? collectClusters : ['local'],
       sonobuoyNamespace: DEFAULT_SONOBUOY_NAMESPACE,
       httpProxy: '',
       httpsProxy: '',
