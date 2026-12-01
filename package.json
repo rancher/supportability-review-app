@@ -25,6 +25,7 @@
     "**/cookie-universal/cookie": "^2.0.0",
     "**/@vue/component-compiler-utils/postcss": "^8.5.25",
     "**/sockjs/uuid": "^14.0.0",
+    "**/sockjs/websocket-driver": "^0.8.3",
     "**/frontmatter-markdown-loader/markdown-it": "^15.0.0",
     "**/@vue/cli-service/webpack-dev-server": "^5.2.7",
     "**/nyc/glob": "^14.0.4",
