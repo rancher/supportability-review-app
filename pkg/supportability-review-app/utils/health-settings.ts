@@ -53,6 +53,9 @@ export async function loadHealthSettings(dispatch: any): Promise<HealthSettings>
   return { collectClusters: parseClusters(cm.data?.collectClusters) };
 }
 
+// Writes only the keys of `settings` with a JSON merge patch, so the other keys of the
+// ConfigMap (such as those written by kubectl or a later version) are kept, and two saves
+// of different keys don't conflict.
 export async function saveHealthSettings(dispatch: any, settings: HealthSettings): Promise<void> {
   const data = { collectClusters: JSON.stringify(settings.collectClusters) };
   const cm = await readConfigMap(dispatch);
@@ -60,7 +63,12 @@ export async function saveHealthSettings(dispatch: any, settings: HealthSettings
   if (cm) {
     await dispatch(
       'management/request',
-      { url: `${CONFIGMAPS_URL}/${NAME}`, method: 'put', data: { ...cm, data } },
+      {
+        url: `${CONFIGMAPS_URL}/${NAME}`,
+        method: 'patch',
+        headers: { 'content-type': 'application/merge-patch+json' },
+        data: { data }
+      },
       { root: true }
     );
   } else {
