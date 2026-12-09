@@ -101,9 +101,31 @@ export function buildFindings(report: any): Finding[] {
   );
 }
 
-// Clusters the analyzer could not report on, e.g. because the collection failed
+// Why a cluster was left out of the collection on purpose: not an error
+const SKIPPED_BY_REQUEST = 'skipped by request';
+
+// Clusters the analyzer could not report on: those whose report has an error, and those
+// the collection could not collect (systems_summary.inactive_clusters, e.g. a collector
+// that failed, or a sonobuoy timeout in `state`). Clusters not selected in the settings
+// are also listed there, and are left out.
 export function clusterErrors(report: any): { clusterId: string; error: string }[] {
-  return (report?.clusters || [])
-    .filter((c: any) => c.error_status)
-    .map((c: any) => ({ clusterId: c.cluster_id, error: String(c.error_status) }));
+  const out = new Map<string, string>();
+
+  for (const c of report?.clusters || []) {
+    if (c.error_status) {
+      out.set(c.cluster_id, String(c.error_status));
+    }
+  }
+
+  const inactive = report?.systems_summary?.inactive_clusters;
+
+  for (const c of Array.isArray(inactive) ? inactive : []) {
+    const error = c?.reason || c?.state;
+
+    if (c?.id && error && c.reason !== SKIPPED_BY_REQUEST && !out.has(c.id)) {
+      out.set(c.id, String(error));
+    }
+  }
+
+  return [...out].map(([clusterId, error]) => ({ clusterId, error }));
 }
