@@ -109,15 +109,6 @@ export function init($extension, store) {
     route: createRoute(SR_APP_PAGES.CLUSTER_SUMMARY, {})
   });
 
-  // health & compliance engine page, listed below Manager & Cluster Summary
-  virtualType({
-    labelKey: 'sr.menuLabels.healthEngine',
-    label: 'Health & Compliance Engine',
-    name: SR_APP_PAGES.HEALTH_ENGINE,
-    weight: 8.5,
-    route: createRoute(SR_APP_PAGES.HEALTH_ENGINE, {})
-  });
-
   // log downloads page, listed below Review Bundles
   virtualType({
     // labelKey is translated when the menu renders; label is the fallback if the
@@ -165,7 +156,6 @@ export function init($extension, store) {
   basicType([
     SR_APP_PAGES.DASHBOARD,
     SR_APP_PAGES.CLUSTER_SUMMARY,
-    SR_APP_PAGES.HEALTH_ENGINE,
     SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE,
     SR_APP_PAGES.LOG_DOWNLOADS
   ]);
