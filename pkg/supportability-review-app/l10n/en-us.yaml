@@ -144,6 +144,19 @@ sr:
     noResults: No health check has been run yet. Click Run Check Now to collect and analyze data from the clusters.
     noFindings: No findings match the selected filters.
     expandAll: Expand All
+    progress:
+      cluster: Cluster
+      status: Status
+      reason: Reason
+      deadline: 'Clusters that have not reported by { deadline } are marked as timed out.'
+      state:
+        pending: Waiting
+        collecting: Collecting
+        received: Collected
+        analyzing: Analyzing
+        failed: Failed
+        timeout: Timed Out
+        excluded: Excluded
     settings:
       button: Settings
       title: Engine Settings

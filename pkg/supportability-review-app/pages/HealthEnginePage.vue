@@ -8,6 +8,7 @@ import { Banner } from '@components/Banner';
 import { BadgeState } from '@components/BadgeState';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
 import HealthSettingsPanel from '../components/HealthSettingsPanel.vue';
+import HealthRunProgress from '../components/HealthRunProgress.vue';
 import {
   HEALTH_CHECK_LABEL,
   HEALTH_CHECK_LABEL_VALUE,
@@ -50,7 +51,8 @@ export default {
     BadgeState,
     Markdown,
     ShellSelect,
-    HealthSettingsPanel
+    HealthSettingsPanel,
+    HealthRunProgress
   },
 
   data() {
@@ -132,6 +134,18 @@ export default {
       return this.latestState === 'error';
     },
 
+    // The progress of each cluster of the latest run, while it runs or when it failed;
+    // the results of a completed run tell which clusters could not be collected. Only
+    // the runs collected through Fleet report it.
+    showProgress() {
+      return (this.isRunning || this.latestFailed) && !!this.latestBundle.status?.clusters?.length;
+    },
+
+    // The operator's summary of a running run, such as how many clusters are finished
+    runningMessage() {
+      return this.latestState === 'running' ? this.latestBundle.status?.display?.message || '' : '';
+    },
+
     // The runs with results, newest first; failed runs have none
     completedBundles() {
       return this.healthBundles.filter((b) => bundleState(b) === 'completed');
@@ -148,8 +162,12 @@ export default {
       return this.completedBundles.find((b) => b.id === this.selectedBundleId) || this.latestCompleted;
     },
 
+    dateTimeFormat() {
+      return `${this.$store.getters['prefs/get'](DATE_FORMAT)} ${this.$store.getters['prefs/get'](TIME_FORMAT)}`;
+    },
+
     scanOptions() {
-      const format = `${this.$store.getters['prefs/get'](DATE_FORMAT)} ${this.$store.getters['prefs/get'](TIME_FORMAT)}`;
+      const format = this.dateTimeFormat;
 
       return this.completedBundles.map((b, i) => {
         const date = day(b.status?.timestamp || b.metadata?.creationTimestamp).format(format);
@@ -451,6 +469,7 @@ export default {
       <Banner v-if="isRunning" color="info" data-testid="sr-health-engine-running">
         <span v-if="latestState === 'pending'">{{ t('sr.healthEngine.pending') }}</span>
         <span v-else>{{ t('sr.healthEngine.running') }}</span>
+        <span v-if="runningMessage" class="running-message">{{ runningMessage }}</span>
         <router-link :to="latestBundle.detailLocation" class="bundle-link">
           {{ latestBundle.metadata.name }}
         </router-link>
@@ -461,6 +480,7 @@ export default {
           {{ latestBundle.metadata.name }}
         </router-link>
       </Banner>
+      <HealthRunProgress v-if="showProgress" :bundle="latestBundle" :date-format="dateTimeFormat" />
 
       <div class="controls">
         <div class="scan-info">
@@ -605,6 +625,10 @@ export default {
   .bundle-link {
     margin-left: 6px;
     font-weight: bold;
+  }
+
+  .running-message {
+    margin-left: 6px;
   }
 
   .controls {
