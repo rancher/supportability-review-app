@@ -104,7 +104,7 @@ export default {
       </tbody>
     </table>
     <div v-if="deadline" class="deadline">
-      {{ t('sr.healthEngine.progress.deadline', { deadline }) }}
+      {{ t('sr.healthEngine.progress.deadline', { deadline }, true) }}
     </div>
   </div>
 </template>

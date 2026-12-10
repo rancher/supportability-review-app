@@ -262,7 +262,7 @@ export default {
     </div>
 
     <Banner v-if="status === 'error'" color="error">
-      {{ t('sr.healthEngine.settings.saveFailed', { error: saveError || '' }) }}
+      {{ t('sr.healthEngine.settings.saveFailed', { error: saveError || '' }, true) }}
     </Banner>
 
     <div class="buttons">
