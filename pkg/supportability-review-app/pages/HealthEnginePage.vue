@@ -202,9 +202,13 @@ export default {
         let label = date;
 
         if (i === 0) {
-          label = this.t(scheduled ? 'sr.healthEngine.latestScheduledScan' : 'sr.healthEngine.latestScan', { date });
+          label = this.t(
+            scheduled ? 'sr.healthEngine.latestScheduledScan' : 'sr.healthEngine.latestScan',
+            { date },
+            true
+          );
         } else if (scheduled) {
-          label = this.t('sr.healthEngine.scheduledScan', { date });
+          label = this.t('sr.healthEngine.scheduledScan', { date }, true);
         }
 
         return { label, value: b.id };
@@ -487,7 +491,7 @@ export default {
         ? this.t(`sr.healthEngine.days.${scheduleDay}`)
         : scheduleDay;
 
-      return this.t(`sr.healthEngine.scheduleSummary.${schedule}`, { time: scheduleTime, day: dayLabel });
+      return this.t(`sr.healthEngine.scheduleSummary.${schedule}`, { time: scheduleTime, day: dayLabel }, true);
     },
 
     toggleSettings() {
@@ -628,19 +632,19 @@ export default {
         @change="saveSettings"
         @close="showSettings = false" />
       <Banner v-if="settingsError" color="warning">
-        {{ t('sr.healthEngine.settings.loadFailed', { error: settingsError }) }}
+        {{ t('sr.healthEngine.settings.loadFailed', { error: settingsError }, true) }}
       </Banner>
       <Banner v-if="routeFailed" color="error" data-testid="sr-health-engine-route-failed">
-        {{ t('sr.healthEngine.routeFailed', { message: healthStatus.routeCheckMessage || '' }) }}
+        {{ t('sr.healthEngine.routeFailed', { message: healthStatus.routeCheckMessage || '' }, true) }}
         <span v-if="routeCheckTime" class="text-muted">
-          {{ t('sr.healthEngine.routeCheckedAt', { time: routeCheckTime }) }}
+          {{ t('sr.healthEngine.routeCheckedAt', { time: routeCheckTime }, true) }}
         </span>
       </Banner>
       <Banner v-if="scheduleError" color="warning" data-testid="sr-health-engine-schedule-error">
-        {{ t('sr.healthEngine.scheduleError', { error: scheduleError }) }}
+        {{ t('sr.healthEngine.scheduleError', { error: scheduleError }, true) }}
       </Banner>
       <Banner v-if="skippedRun" color="warning" data-testid="sr-health-engine-schedule-skipped">
-        {{ t('sr.healthEngine.scheduleSkipped', skippedRun) }}
+        {{ t('sr.healthEngine.scheduleSkipped', skippedRun, true) }}
       </Banner>
       <Banner v-if="isRunning" color="info" data-testid="sr-health-engine-running">
         <span v-if="latestState === 'pending'">{{ t('sr.healthEngine.pending') }}</span>
@@ -651,7 +655,7 @@ export default {
         </router-link>
       </Banner>
       <Banner v-else-if="latestFailed" color="error" data-testid="sr-health-engine-failed">
-        {{ t('sr.healthEngine.failed', { message: latestBundle.status.display.message || '' }) }}
+        {{ t('sr.healthEngine.failed', { message: latestBundle.status.display.message || '' }, true) }}
         <router-link :to="latestBundle.detailLocation" class="bundle-link">
           {{ latestBundle.metadata.name }}
         </router-link>
@@ -693,7 +697,7 @@ export default {
             :class="[s, { active: filters[s] }]"
             :data-testid="`sr-health-engine-filter-${s}`"
             @click="toggleFilter(s)">
-            {{ t(`sr.healthEngine.filter.${s}`, { count: counts[s] }) }}
+            {{ t(`sr.healthEngine.filter.${s}`, { count: counts[s] }, true) }}
           </button>
           <button
             type="button"
@@ -708,10 +712,10 @@ export default {
       </div>
 
       <Banner v-if="reportError" color="error">
-        {{ t('sr.healthEngine.reportFailed', { error: reportError }) }}
+        {{ t('sr.healthEngine.reportFailed', { error: reportError }, true) }}
       </Banner>
       <Banner v-for="e in errors" :key="e.clusterId" color="warning">
-        {{ t('sr.healthEngine.clusterError', { cluster: clusterName(e.clusterId), error: e.error }) }}
+        {{ t('sr.healthEngine.clusterError', { cluster: clusterName(e.clusterId), error: e.error }, true) }}
       </Banner>
 
       <div v-if="loadingReport && !report" class="empty">
@@ -765,7 +769,7 @@ export default {
                   </template>
                   <template v-for="c in f.clusters" :key="c.clusterId">
                     <template v-if="c.nodes && c.nodes.length">
-                      <dt>{{ t('sr.healthEngine.details.nodes', { cluster: clusterName(c.clusterId) }) }}</dt>
+                      <dt>{{ t('sr.healthEngine.details.nodes', { cluster: clusterName(c.clusterId) }, true) }}</dt>
                       <dd>
                         <code v-for="n in c.nodes" :key="n" class="cluster">{{ n }}</code>
                       </dd>
