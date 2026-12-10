@@ -4,14 +4,79 @@
 
 const NAMESPACE = 'sr-operator-system';
 const NAME = 'sr-health-engine-settings';
+// Written by the operator only: what it does with the settings
+const STATUS_NAME = 'sr-health-engine-status';
 const CONFIGMAPS_URL = `/k8s/clusters/local/api/v1/namespaces/${NAMESPACE}/configmaps`;
+
+// The values of the schedule key that the operator knows. Nothing written means Manual Only.
+export const SCHEDULE_DAILY = 'daily';
+export const SCHEDULE_WEEKLY = 'weekly';
+export const SCHEDULE_MANUAL = 'manual';
+export const SCHEDULES = [SCHEDULE_DAILY, SCHEDULE_WEEKLY, SCHEDULE_MANUAL];
+
+// The time (HH:MM, UTC) of the daily and weekly runs, and the day of the weekly runs.
+// Nothing written means 02:00 UTC on Sundays, as before they could be chosen.
+export const DEFAULT_SCHEDULE_TIME = '02:00';
+export const DEFAULT_SCHEDULE_DAY = 'sunday';
+// The times offered: every hour
+export const SCHEDULE_TIMES = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
+export const SCHEDULE_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 export type HealthSettings = {
   /** The clusters to collect from; empty means every cluster */
   collectClusters: string[];
+  /**
+   * When the operator runs the health check: one of SCHEDULES, or a value written by
+   * someone else that the operator does not know, kept as it is so it can be shown
+   */
+  schedule: string;
+  /** HH:MM in UTC; the operator also accepts other minutes than the ones offered */
+  scheduleTime: string;
+  /** One of SCHEDULE_DAYS, for the weekly schedule */
+  scheduleDay: string;
 };
 
-export const DEFAULT_HEALTH_SETTINGS: HealthSettings = { collectClusters: [] };
+export const DEFAULT_HEALTH_SETTINGS: HealthSettings = {
+  collectClusters: [],
+  schedule: SCHEDULE_MANUAL,
+  scheduleTime: DEFAULT_SCHEDULE_TIME,
+  scheduleDay: DEFAULT_SCHEDULE_DAY
+};
+
+// What the operator reports in the status ConfigMap; every value is a string, empty when unset
+export type HealthStatus = {
+  /** The schedule the operator follows; the value as written when it does not know it */
+  schedule: string;
+  /** The time and day it follows; empty when the schedule does not use them, as written when wrong */
+  scheduleTime: string;
+  scheduleDay: string;
+  /** Why the operator does not follow the schedule */
+  scheduleError: string;
+  /** RFC 3339; empty for Manual Only or with a scheduleError */
+  nextScheduledRun: string;
+  lastScheduledRun: string;
+  lastScheduledRunBundle: string;
+  /** Why the last scheduled run was skipped */
+  lastScheduledRunMessage: string;
+  /** 'ok' or 'failed': whether the clusters can upload their results through the Rancher URL */
+  routeCheck: string;
+  routeCheckTime: string;
+  routeCheckMessage: string;
+};
+
+const STATUS_KEYS: (keyof HealthStatus)[] = [
+  'schedule',
+  'scheduleTime',
+  'scheduleDay',
+  'scheduleError',
+  'nextScheduledRun',
+  'lastScheduledRun',
+  'lastScheduledRunBundle',
+  'lastScheduledRunMessage',
+  'routeCheck',
+  'routeCheckTime',
+  'routeCheckMessage'
+];
 
 function isNotFound(err: any): boolean {
   return err?._status === 404 || err?.status === 404 || err?.response?.status === 404;
@@ -27,11 +92,28 @@ function parseClusters(value: unknown): string[] {
   }
 }
 
-async function readConfigMap(dispatch: any): Promise<any | null> {
+// The operator trims the values, and reads nothing as the default
+function parseValue(value: unknown, defaultValue: string): string {
+  return String(value ?? '').trim() || defaultValue;
+}
+
+// What the operator reports in the status when it follows `settings`: the time and day
+// only when the schedule uses them
+export function expectedScheduleStatus(settings: HealthSettings) {
+  const timed = settings.schedule === SCHEDULE_DAILY || settings.schedule === SCHEDULE_WEEKLY;
+
+  return {
+    schedule: settings.schedule,
+    scheduleTime: timed ? settings.scheduleTime : '',
+    scheduleDay: settings.schedule === SCHEDULE_WEEKLY ? settings.scheduleDay : ''
+  };
+}
+
+async function readConfigMap(dispatch: any, name = NAME): Promise<any | null> {
   try {
     return await dispatch(
       'management/request',
-      { url: `${CONFIGMAPS_URL}/${NAME}`, redirectUnauthorized: false },
+      { url: `${CONFIGMAPS_URL}/${name}`, redirectUnauthorized: false },
       { root: true }
     );
   } catch (err) {
@@ -50,14 +132,44 @@ export async function loadHealthSettings(dispatch: any): Promise<HealthSettings>
     return { ...DEFAULT_HEALTH_SETTINGS };
   }
 
-  return { collectClusters: parseClusters(cm.data?.collectClusters) };
+  return {
+    collectClusters: parseClusters(cm.data?.collectClusters),
+    schedule: parseValue(cm.data?.schedule, SCHEDULE_MANUAL),
+    scheduleTime: parseValue(cm.data?.scheduleTime, DEFAULT_SCHEDULE_TIME),
+    scheduleDay: parseValue(cm.data?.scheduleDay, DEFAULT_SCHEDULE_DAY)
+  };
 }
 
-// Writes only the keys of `settings` with a JSON merge patch, so the other keys of the
-// ConfigMap (such as those written by kubectl or a later version) are kept, and two saves
-// of different keys don't conflict.
-export async function saveHealthSettings(dispatch: any, settings: HealthSettings): Promise<void> {
-  const data = { collectClusters: JSON.stringify(settings.collectClusters) };
+// null when the operator has not written it yet (it has not started, or is a version
+// without the scheduler)
+export async function loadHealthStatus(dispatch: any): Promise<HealthStatus | null> {
+  const cm = await readConfigMap(dispatch, STATUS_NAME);
+
+  if (!cm) {
+    return null;
+  }
+
+  return Object.fromEntries(STATUS_KEYS.map((k) => [k, String(cm.data?.[k] ?? '')])) as HealthStatus;
+}
+
+// Writes only the keys given in `settings` with a JSON merge patch, so the other keys of
+// the ConfigMap (such as those written by kubectl or a later version) are kept, and two
+// saves of different keys don't conflict.
+export async function saveHealthSettings(dispatch: any, settings: Partial<HealthSettings>): Promise<void> {
+  const data: Record<string, string> = {};
+
+  if (settings.collectClusters) {
+    data.collectClusters = JSON.stringify(settings.collectClusters);
+  }
+  for (const key of ['schedule', 'scheduleTime', 'scheduleDay'] as const) {
+    if (settings[key] !== undefined) {
+      data[key] = settings[key] as string;
+    }
+  }
+  if (!Object.keys(data).length) {
+    return;
+  }
+
   const cm = await readConfigMap(dispatch);
 
   if (cm) {

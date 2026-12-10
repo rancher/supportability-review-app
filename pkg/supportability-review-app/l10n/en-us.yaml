@@ -137,9 +137,32 @@ sr:
     clusterError: '{ cluster }: { error }'
     scan: 'Scan:'
     latestScan: '{ date } (Latest)'
+    scheduledScan: '{ date } (Scheduled)'
+    latestScheduledScan: '{ date } (Latest, Scheduled)'
     never: Never
-    schedule: 'Schedule:'
-    manualOnly: Manual Only
+    schedules:
+      daily: Daily
+      weekly: Weekly
+      manual: Manual Only
+    scheduleSummary:
+      daily: 'Daily at { time } UTC'
+      weekly: 'Weekly on { day } at { time } UTC'
+    days:
+      sunday: Sunday
+      monday: Monday
+      tuesday: Tuesday
+      wednesday: Wednesday
+      thursday: Thursday
+      friday: Friday
+      saturday: Saturday
+    nextRun:
+      label: 'Next Scheduled Run:'
+      applying: (waiting for the operator to apply the new schedule)
+      notReported: (not reported by the operator yet)
+    routeFailed: 'The clusters cannot upload their results through the Rancher URL, so the scheduled health checks are skipped and Run Check Now fails until this is fixed: { message }'
+    routeCheckedAt: '(checked { time })'
+    scheduleError: 'The scheduled health checks are stopped: { error }'
+    scheduleSkipped: 'The scheduled health check of { time } was skipped: { reason }'
     firstRun: The results are shown here when the health check finishes.
     noResults: No health check has been run yet. Click Run Check Now to collect and analyze data from the clusters.
     noFindings: No findings match the selected filters.
@@ -165,6 +188,11 @@ sr:
       allClustersShort: All
       clustersHint: Select which clusters the health check collects from and evaluates.
       clustersLabel: 'Clusters:'
+      schedule: Schedule
+      frequency: Frequency
+      day: Day
+      time: Time (UTC)
+      scheduleHint: When the operator runs the health check on its own, even when nobody is logged in. Scheduled runs check the clusters selected above.
       saving: Saving…
       saved: Saved
       saveFailed: 'Failed to save the settings: { error }'
