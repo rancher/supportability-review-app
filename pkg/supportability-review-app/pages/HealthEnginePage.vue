@@ -17,13 +17,33 @@ import {
   createHealthCheckBundle,
   isRancherPrime
 } from '../utils/review-bundle';
-import { DEFAULT_HEALTH_SETTINGS, loadHealthSettings, saveHealthSettings } from '../utils/health-settings';
+import {
+  DEFAULT_HEALTH_SETTINGS,
+  SCHEDULES,
+  SCHEDULE_DAYS,
+  SCHEDULE_MANUAL,
+  expectedScheduleStatus,
+  loadHealthSettings,
+  loadHealthStatus,
+  saveHealthSettings
+} from '../utils/health-settings';
 import { SEVERITIES, buildFindings, clusterErrors } from '../utils/health-findings';
 
 // The names of the user's date and time format preferences (DATE_FORMAT and TIME_FORMAT
 // of @shell/store/prefs, which can't be imported here: it fails the extension's type check)
 const DATE_FORMAT = 'date-format';
 const TIME_FORMAT = 'time-format';
+
+// Set by the operator on the runs it starts on the schedule
+const TRIGGER_LABEL = 'sr.cattle.io/trigger';
+const TRIGGER_SCHEDULE = 'schedule';
+
+// How often the operator's status is read again: it changes when the settings change,
+// when the route is checked and when a scheduled run starts. Right after the schedule
+// is saved it is read more often, until the operator has picked the change up.
+const STATUS_REFRESH_MS = 30 * 1000;
+const STATUS_REFRESH_FAST_MS = 3 * 1000;
+const STATUS_FAST_FOR_MS = 60 * 1000;
 
 const SEVERITY_COLORS = {
   errorHigh: 'bg-error',
@@ -69,6 +89,11 @@ export default {
       settingsSaveError: null,
       // Settings changed while a save was in flight, saved after it
       pendingSettings: null,
+      // What the operator reports (sr-health-engine-status); null until it has written it
+      healthStatus: null,
+      statusTimer: null,
+      // When the schedule was last saved, to read the status often for a while after it
+      scheduleSavedAt: 0,
       isPrime: true,
       // The run picked in the Scan selector; null follows the newest completed run
       selectedBundleId: null,
@@ -100,6 +125,7 @@ export default {
           console.error('Failed to load the health check settings:', err);
           this.settingsError = err?.message || String(err);
         }),
+      this.refreshStatus(),
       isRancherPrime()
         .then((prime) => {
           this.isPrime = prime;
@@ -169,13 +195,19 @@ export default {
     scanOptions() {
       const format = this.dateTimeFormat;
 
+      // The runs started by the operator on the schedule are marked
       return this.completedBundles.map((b, i) => {
         const date = day(b.status?.timestamp || b.metadata?.creationTimestamp).format(format);
+        const scheduled = b.metadata?.labels?.[TRIGGER_LABEL] === TRIGGER_SCHEDULE;
+        let label = date;
 
-        return {
-          label: i === 0 ? this.t('sr.healthEngine.latestScan', { date }) : date,
-          value: b.id
-        };
+        if (i === 0) {
+          label = this.t(scheduled ? 'sr.healthEngine.latestScheduledScan' : 'sr.healthEngine.latestScan', { date });
+        } else if (scheduled) {
+          label = this.t('sr.healthEngine.scheduledScan', { date });
+        }
+
+        return { label, value: b.id };
       });
     },
 
@@ -220,6 +252,76 @@ export default {
       }
 
       return this.selectedClusters.map((id) => this.clusterName(id)).join(', ') || '—';
+    },
+
+    // The operator has not applied the saved schedule yet. Unknown when the settings
+    // could not be read.
+    scheduleApplying() {
+      if (!this.healthStatus || this.settingsError) {
+        return false;
+      }
+      const expected = expectedScheduleStatus(this.settings);
+
+      return Object.entries(expected).some(([key, value]) => this.healthStatus[key] !== value);
+    },
+
+    // Why the operator does not follow the schedule, such as a value it does not know
+    scheduleError() {
+      return this.healthStatus && !this.scheduleApplying ? this.healthStatus.scheduleError : '';
+    },
+
+    // Shown after Next Scheduled Run: the time of the next run, or the schedule with why
+    // no time is known
+    nextRun() {
+      const status = this.healthStatus;
+
+      if (!status || this.scheduleApplying) {
+        const settings = this.settings;
+        let detail = '';
+
+        if (status) {
+          detail = this.t('sr.healthEngine.nextRun.applying');
+        } else if (settings.schedule !== SCHEDULE_MANUAL) {
+          detail = this.t('sr.healthEngine.nextRun.notReported');
+        }
+
+        return { text: this.scheduleLabel(settings), detail };
+      }
+      if (status.nextScheduledRun && !status.scheduleError) {
+        return {
+          text: day(status.nextScheduledRun).format(this.dateTimeFormat),
+          detail: `(${this.scheduleLabel(status)})`
+        };
+      }
+
+      // Manual Only, or a schedule the operator cannot follow, as it is written
+      return { text: this.scheduleLabel(status), detail: '' };
+    },
+
+    // The clusters cannot upload their results through the Rancher URL: the operator
+    // skips the scheduled runs and fails Run Check Now right away
+    routeFailed() {
+      return this.healthStatus?.routeCheck === 'failed';
+    },
+
+    routeCheckTime() {
+      const time = this.healthStatus?.routeCheckTime;
+
+      return time ? day(time).format(this.dateTimeFormat) : '';
+    },
+
+    // Why the last scheduled run was skipped, while the schedule is on
+    skippedRun() {
+      const status = this.healthStatus;
+
+      if (!status?.lastScheduledRunMessage || status.schedule === SCHEDULE_MANUAL || this.scheduleError) {
+        return null;
+      }
+
+      return {
+        time: status.lastScheduledRun ? day(status.lastScheduledRun).format(this.dateTimeFormat) : '',
+        reason: status.lastScheduledRunMessage.replace(/^skipped:\s*/, '')
+      };
     },
 
     findings() {
@@ -268,6 +370,15 @@ export default {
       },
       immediate: true
     }
+  },
+
+  mounted() {
+    this.scheduleStatusRefresh();
+  },
+
+  beforeUnmount() {
+    clearTimeout(this.statusTimer);
+    this.statusTimer = null;
   },
 
   methods: {
@@ -336,6 +447,49 @@ export default {
       }
     },
 
+    async refreshStatus() {
+      try {
+        this.healthStatus = await loadHealthStatus(this.$store.dispatch);
+      } catch (err) {
+        // Shown as not reported; read again with the next refresh
+        console.error('Failed to read the health check status:', err);
+      }
+    },
+
+    scheduleStatusRefresh(delay) {
+      clearTimeout(this.statusTimer);
+
+      const fast = this.scheduleApplying && Date.now() - this.scheduleSavedAt < STATUS_FAST_FOR_MS;
+
+      this.statusTimer = setTimeout(
+        async () => {
+          await this.refreshStatus();
+
+          // Not after the page has gone
+          if (this.statusTimer) {
+            this.scheduleStatusRefresh();
+          }
+        },
+        delay ?? (fast ? STATUS_REFRESH_FAST_MS : STATUS_REFRESH_MS)
+      );
+    },
+
+    // Such as "Weekly on Sunday at 02:00 UTC", from the settings or the status. Values
+    // the operator does not know are shown as they are.
+    scheduleLabel({ schedule, scheduleTime, scheduleDay }) {
+      if (!SCHEDULES.includes(schedule)) {
+        return schedule;
+      }
+      if (schedule === SCHEDULE_MANUAL) {
+        return this.t('sr.healthEngine.schedules.manual');
+      }
+      const dayLabel = SCHEDULE_DAYS.includes(scheduleDay)
+        ? this.t(`sr.healthEngine.days.${scheduleDay}`)
+        : scheduleDay;
+
+      return this.t(`sr.healthEngine.scheduleSummary.${schedule}`, { time: scheduleTime, day: dayLabel });
+    },
+
     toggleSettings() {
       this.showSettings = !this.showSettings;
 
@@ -345,11 +499,15 @@ export default {
       }
     },
 
-    // Called by the Settings panel on every (debounced) change. The page uses the new
-    // settings right away; saves run one at a time, the newest change last.
-    async saveSettings(settings) {
-      this.settings = settings;
-      this.pendingSettings = settings;
+    // Called by the Settings panel on every (debounced) change with the keys that changed.
+    // The page uses the new settings right away; saves run one at a time, the newest
+    // change last.
+    async saveSettings(changes) {
+      if (!Object.keys(changes).length) {
+        return;
+      }
+      this.settings = { ...this.settings, ...changes };
+      this.pendingSettings = { ...this.pendingSettings, ...changes };
 
       if (this.settingsSaveStatus === 'saving') {
         return;
@@ -366,6 +524,12 @@ export default {
           await saveHealthSettings(this.$store.dispatch, next);
           this.settingsError = null;
           this.settingsSaveError = null;
+
+          // Show the next run as soon as the operator has picked the schedule up
+          if (['schedule', 'scheduleTime', 'scheduleDay'].some((key) => next[key] !== undefined)) {
+            this.scheduleSavedAt = Date.now();
+            this.scheduleStatusRefresh(STATUS_REFRESH_FAST_MS);
+          }
         } catch (err) {
           console.error('Failed to save the health check settings:', err);
           this.settingsSaveError = err?.message || String(err);
@@ -466,6 +630,18 @@ export default {
       <Banner v-if="settingsError" color="warning">
         {{ t('sr.healthEngine.settings.loadFailed', { error: settingsError }) }}
       </Banner>
+      <Banner v-if="routeFailed" color="error" data-testid="sr-health-engine-route-failed">
+        {{ t('sr.healthEngine.routeFailed', { message: healthStatus.routeCheckMessage || '' }) }}
+        <span v-if="routeCheckTime" class="text-muted">
+          {{ t('sr.healthEngine.routeCheckedAt', { time: routeCheckTime }) }}
+        </span>
+      </Banner>
+      <Banner v-if="scheduleError" color="warning" data-testid="sr-health-engine-schedule-error">
+        {{ t('sr.healthEngine.scheduleError', { error: scheduleError }) }}
+      </Banner>
+      <Banner v-if="skippedRun" color="warning" data-testid="sr-health-engine-schedule-skipped">
+        {{ t('sr.healthEngine.scheduleSkipped', skippedRun) }}
+      </Banner>
       <Banner v-if="isRunning" color="info" data-testid="sr-health-engine-running">
         <span v-if="latestState === 'pending'">{{ t('sr.healthEngine.pending') }}</span>
         <span v-else>{{ t('sr.healthEngine.running') }}</span>
@@ -497,8 +673,9 @@ export default {
           <strong v-else>{{ t('sr.healthEngine.never') }}</strong>
           <i v-if="loadingReport" class="icon icon-spinner icon-spin" />
           <span class="separator">|</span>
-          {{ t('sr.healthEngine.schedule') }}
-          <strong>{{ t('sr.healthEngine.manualOnly') }}</strong>
+          {{ t('sr.healthEngine.nextRun.label') }}
+          <strong data-testid="sr-health-engine-next-run">{{ nextRun.text }}</strong>
+          <span v-if="nextRun.detail">{{ nextRun.detail }}</span>
           <span class="separator">|</span>
           {{ t('sr.healthEngine.settings.clustersLabel') }}
           <strong data-testid="sr-health-engine-clusters">{{ clustersSummary }}</strong>
