@@ -254,7 +254,7 @@ export default {
           v-if="showTime"
           v-model:value="scheduleTime"
           :options="timeOptions"
-          :searchable="false"
+          :searchable="true"
           :label="t('sr.healthEngine.settings.time')"
           data-testid="sr-health-engine-settings-schedule-time" />
       </div>
