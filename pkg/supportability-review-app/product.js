@@ -1,5 +1,4 @@
-import { STATE, NAME as NAME_COL, AGE } from '@shell/config/table-headers';
-import { SUPPORTABILITY_REVIEW_PRODUCT_NAME, SUPPORTABILITY_REVIEW_CRD_IDS, SR_APP_PAGES } from './config/types';
+import { SUPPORTABILITY_REVIEW_PRODUCT_NAME, SR_APP_PAGES } from './config/types';
 import { rootRoute, createRoute } from './utils/custom-routing';
 const stsIcon = require('./icon.svg');
 
@@ -59,29 +58,7 @@ styleSheet.textContent = `
 document.head.appendChild(styleSheet);
 
 export function init($extension, store) {
-  const { product, configureType, virtualType, basicType, weightType, headers } = $extension.DSL(
-    store,
-    SUPPORTABILITY_REVIEW_PRODUCT_NAME
-  );
-
-  function getBundleSizeString(row) {
-    if (row.status === undefined || row.status.fileSize === undefined) return '---';
-
-    const one_kilo = 1024;
-    const one_mega = one_kilo * 1024;
-    const one_giga = one_mega * 1024;
-    const size = row.status.fileSize;
-
-    if (size < one_kilo) {
-      return size + ' B';
-    } else if (size < one_mega) {
-      return (size / one_kilo).toFixed(2) + ' KiB';
-    } else if (size < one_giga) {
-      return (size / one_mega).toFixed(2) + ' MiB';
-    } else {
-      return size + ' B';
-    }
-  }
+  const { product, virtualType, basicType } = $extension.DSL(store, SUPPORTABILITY_REVIEW_PRODUCT_NAME);
 
   // app in sidebar
   product({
@@ -118,7 +95,7 @@ export function init($extension, store) {
     route: createRoute(SR_APP_PAGES.HEALTH_ENGINE, {})
   });
 
-  // log downloads page, listed below Review Bundles
+  // log downloads page, listed below Health & Compliance Engine
   virtualType({
     // labelKey is translated when the menu renders; label is the fallback if the
     // extension's translations aren't loaded yet (otherwise the name is shown)
@@ -129,44 +106,14 @@ export function init($extension, store) {
     route: createRoute(SR_APP_PAGES.LOG_DOWNLOADS, {})
   });
 
-  // defining a k8s resource as page
-  weightType(SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE, 8, true);
-  configureType(SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE, {
-    isCreatable: true,
-    isEditable: false,
-    isRemovable: true,
-    customRoute: createRoute('resource', { resource: SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE })
-  });
-  headers(SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE, [
-    STATE,
-    NAME_COL,
-    {
-      name: 'Cluster',
-      labelKey: 'tableHeaders.clusterCount',
-      getValue: (row) => row.status?.clusterCount || '---',
-      sort: ['status.clusterCount']
-    },
-    {
-      name: 'Pass',
-      labelKey: 'tableHeaders.pass',
-      getValue: (row) => row.status?.checkResult || '---',
-      sort: ['status.checkResult']
-    },
-    {
-      name: 'Size',
-      labelKey: 'tableHeaders.bundleSize',
-      getValue: (row) => getBundleSizeString(row),
-      sort: ['status.fileSize']
-    },
-    AGE
-  ]);
+  // Review Bundles is no longer a page of its own: the Health & Compliance
+  // Engine runs the collections, and the runs' details are reached from there.
 
   // registering the defined pages as side-menu entries
   basicType([
     SR_APP_PAGES.DASHBOARD,
     SR_APP_PAGES.CLUSTER_SUMMARY,
     SR_APP_PAGES.HEALTH_ENGINE,
-    SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE,
     SR_APP_PAGES.LOG_DOWNLOADS
   ]);
 }

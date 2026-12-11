@@ -1,5 +1,3 @@
-import ListResource from '../pages/_resource/index.vue';
-import CreateResource from '../pages/_resource/create.vue';
 import ViewResource from '../pages/_resource/_id.vue';
 import Dashboard from '../pages/DashboardPage.vue';
 import LogDownloads from '../pages/LogDownloadsPage.vue';
@@ -49,26 +47,9 @@ const routes = [
       pkg: SUPPORTABILITY_REVIEW_PRODUCT_NAME
     }
   },
-  // the following routes cover the "resource page"
-  // registering routes for list/edit/create views
-  {
-    name: `${SUPPORTABILITY_REVIEW_PRODUCT_NAME}-c-cluster-resource`,
-    path: `/${SUPPORTABILITY_REVIEW_PRODUCT_NAME}/c/:cluster/:resource`,
-    component: ListResource,
-    meta: {
-      product: SUPPORTABILITY_REVIEW_PRODUCT_NAME,
-      cluster: BLANK_CLUSTER
-    }
-  },
-  {
-    name: `${SUPPORTABILITY_REVIEW_PRODUCT_NAME}-c-cluster-resource-create`,
-    path: `/${SUPPORTABILITY_REVIEW_PRODUCT_NAME}/c/:cluster/:resource/create`,
-    component: CreateResource,
-    meta: {
-      product: SUPPORTABILITY_REVIEW_PRODUCT_NAME,
-      cluster: BLANK_CLUSTER
-    }
-  },
+  // The bundle detail page: the Health & Compliance Engine links to it for
+  // its runs. The list and create pages of the Review Bundles are gone; the
+  // Engine is the way to start a collection.
   {
     name: `${SUPPORTABILITY_REVIEW_PRODUCT_NAME}-c-cluster-resource-id`,
     path: `/${SUPPORTABILITY_REVIEW_PRODUCT_NAME}/c/:cluster/:resource/:id`,

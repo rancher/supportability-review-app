@@ -27,23 +27,12 @@ sr:
     clusterSummary: Manager & Cluster Summary
     healthEngine: Health & Compliance Engine
     logDownloads: Log Downloads
-    basic: Basic
-    advanced: Advanced
-    bundleNameRestriction: Use lowercase letters, numbers, and hyphens (-) only, max 30 characters. Must start and end with a letter or number.
     upSell: We show up to 5 failures/warnings; for more results, remediations, or support, please contact us at <a href="mailto:{ mail }">{ mail }</a>.
     forCommunityUser0: Prime customers can collect the data bundle for their entire Rancher environment. Non-prime users can only collect the data bundle for their local cluster.
-    forCommunityUser1: Prime customers can obtain a full supportability review by opening a Rancher support case with the generated complete bundle <a href="https://suse.my.salesforce.com/sfc/p/1i000000gLOd/a/Tr00000EFJwk/2gpLmKqcybjI6R_YjwtXwx4qNnKFsOSTmf8SNQvQLbQ" target="_blank">View Sample Report</a>.
     enablePrivileged: Collect data from SELinux enabled node
     enableDataObfuscation: Enable Data Obfuscation
     collectClusters: Clusters to Collect From
-    collectAllClusters: Collect from all clusters
-    collectAllClustersInfo: Data will be collected from all clusters in this Rancher environment.
     collectClustersPlaceholder: Search and select clusters
-    collectClustersHelp: Select the clusters to collect the data bundle from. Type to search by name. At least one cluster is required.
-    collectClustersRequired: Select at least one cluster to collect from.
-    sonobuoyWarning: Sonobuoy will delete the namespace it was deployed into, please do not deploy into an existing namespace.
-  reviewBundle:
-    analyzeLocalOnly: Analyze local cluster only
   vector:
     all: All
     security: Security
@@ -265,9 +254,6 @@ tableHeaders:
   checkStatus: Status
   checkNumber: Check Number
   checkDescription: Description
-  pass: Passed Checks
-  clusterCount: Clusters
-  bundleSize: Bundle Size
 
 asyncButton:
   srRepository:
