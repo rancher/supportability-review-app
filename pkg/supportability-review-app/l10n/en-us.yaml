@@ -194,6 +194,16 @@ sr:
       day: Day
       time: Time (UTC)
       scheduleHint: When the operator runs the health check on its own, even when nobody is logged in. Scheduled runs check the clusters selected above.
+      advanced: Advanced Options
+      advancedHint: Options for the collection itself, the same as the Review Bundles form offers. They apply to runs started here and to scheduled runs.
+      networking: Networking
+      httpProxy: HTTP proxy
+      httpsProxy: HTTPS proxy
+      noProxy: No proxy
+      sonobuoyNamespace: Sonobuoy Namespace
+      sonobuoyNamespaceHint: The namespace sonobuoy runs in. It deletes the namespace when it is done, so do not use an existing one.
+      tolerations: Tolerations
+      security: Security
       saving: Saving…
       saved: Saved
       saveFailed: 'Failed to save the settings: { error }'
