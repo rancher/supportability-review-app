@@ -76,39 +76,30 @@ During the installation process, you can configure the following components (We 
 
 ##  Getting Started
 
-### 5. Create a Review Bundle
+### 5. Run the Health & Compliance Engine
 
-- Click the `Get Started` button from the Dashboard to begin creating your first review report.
-- You will be redirected to the **Create Review** page with two tabs:
-
-  #### a. Basic Tab
-  - Enter a custom bundle name (default: `review-bundle`).
-![Create view](./pkg/supportability-review-app/images/readme/create-review.png)
-  #### b. Advanced Tab
-  - Change the namespace for Sonobuoy.
-  - Add node tolerations.
-  - Write a bundle description.
-
-we recommend keeping the default values
+- Click the `Get Started` button from the Dashboard, or open **Health & Compliance Engine** from the sidebar.
+- Click `Run Check Now` to collect from the clusters and see the findings.
+- Open `Settings` to choose which clusters to collect from, to run the check
+  on a daily or weekly schedule even when nobody is logged in, and to set the
+  advanced options: HTTP(S) proxies, node tolerations, the Sonobuoy namespace,
+  privileged collection for SELinux enabled nodes, and data obfuscation.
+- Each cluster collects its own data through Fleet; no Rancher token is created.
+  If Fleet cannot be used in your setup, use the offline method described in
+  [Alternative: Use Offline Supportability Review](#alternative-use-offline-supportability-review) below.
 
 
 ---
 
-## View and Manage Review Bundles
+## View and Manage Checks
 
-- After creation, a review job is launched and enters a `Running` state.
-- Navigate to the **Review Bundles** tab to see:
-  - A list of all previously created bundles, including:
-    - Number of clusters
-    - Number of passed checks
-    - Bundle size
-![ReviewBundle sidebar options](./pkg/supportability-review-app/images/readme/completed-review-sidebar.png)
-
-- On the right side of each bundle entry, click the **three-dot menu (⋮)** to:
-  - **Download** the bundle
-  - **View** the report
-- Click on the bundle name or select View Report from the **three-dot menu (⋮)** to view a detailed visual report of your local cluster.
+- While a check runs, the **Health & Compliance Engine** page shows its progress;
+  the last five runs stay selectable in the `Scan` selector.
+- Click the run's name to view a detailed visual report of your clusters.
 ![Review report visualization](./pkg/supportability-review-app/images/readme/review-visual-report.png)
+- On the Engine page, `Download Bundle` saves the collected bundle file, which
+  Prime customers are asked to attach to a support case; `Export JSON` saves the
+  report.
 
 ###  IMPORTANT:
 > The Support Assistant UI extension is limited to displaying a maximum of five failures or warnings and does not generate a downloadable PDF report. **Prime customers** can obtain the complete supportability review report by opening a Rancher support case and providing the generated review bundle.

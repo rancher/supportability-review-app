@@ -1,4 +1,3 @@
-import { NORMAN } from '@shell/config/types';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
 import { DEFAULT_SONOBUOY_NAMESPACE, type HealthSettings } from './health-settings';
 
@@ -30,22 +29,6 @@ export function bundleDataUrl(name: string): string {
 // attaches to a support case. Only runs the operator has finished collecting have one.
 export function bundleFileUrl(name: string): string {
   return `${BUNDLE_STORE_URL}?key=${encodeURIComponent(name)}&type=file`;
-}
-
-// A token for the collector to reach Rancher, for the bundles created on the Review Bundles
-// page: the operator rejects bundles without one unless they are collected through Fleet.
-export async function createApiToken(store: any): Promise<string> {
-  const maxTTLMsec = 4 * 60 * 60 * 1000; // 4 hours
-
-  const token = await store.dispatch('rancher/create', {
-    type: NORMAN.TOKEN,
-    ttl: maxTTLMsec,
-    description: 'Support Assistant'
-  });
-
-  const created = await token.save();
-
-  return created.token;
 }
 
 async function getJson(url: string): Promise<any> {

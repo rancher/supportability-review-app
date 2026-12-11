@@ -49,7 +49,7 @@ l0 -298 -112 4 c-62 3 -129 8 -149 12 -23 4 -39 3 -43 -4 -5 -7 -49 -11 -121 -11 l
     <h3 class="text-sm mb-30">
       Support Assistant offers proactive support and ensures that your system complies with SUSE's best practices.
     </h3>
-    <button v-if="bundleCount < 1" class="btn role-secondary" @click="goToReviewBundle">Get Started</button>
+    <button v-if="bundleCount < 1" class="btn role-secondary" @click="goToHealthEngine">Get Started</button>
   </div>
 </template>
 <script>
@@ -65,9 +65,10 @@ export default {
     }
   },
   methods: {
-    goToReviewBundle() {
+    // The first check is one Run Check Now of the Health & Compliance Engine
+    goToHealthEngine() {
       this.$router.push({
-        path: '/sr/c/_/sr.cattle.io.reviewbundle/create'
+        path: '/sr/c/_/health-engine'
       });
     }
   }
