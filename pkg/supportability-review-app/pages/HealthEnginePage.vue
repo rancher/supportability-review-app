@@ -14,6 +14,7 @@ import {
   HEALTH_CHECK_LABEL_VALUE,
   HEALTH_CHECK_KEEP,
   bundleDataUrl,
+  bundleFileUrl,
   createHealthCheckBundle,
   isRancherPrime
 } from '../utils/review-bundle';
@@ -186,6 +187,12 @@ export default {
     // none is picked or the picked one has been deleted
     reportBundle() {
       return this.completedBundles.find((b) => b.id === this.selectedBundleId) || this.latestCompleted;
+    },
+
+    // The run shown has its collected bundle in the bundle store; Prime customers are
+    // asked to attach that file to a support case
+    canDownloadBundle() {
+      return !!this.reportBundle?.status?.fileName;
     },
 
     dateTimeFormat() {
@@ -553,6 +560,20 @@ export default {
       URL.revokeObjectURL(link.href);
     },
 
+    // The collected bundle of the run shown, not the report: the file to attach to a
+    // support case. The bundle store names it in its Content-Disposition, so no fetch:
+    // a bundle can be too big to hold in memory as a blob.
+    downloadBundle() {
+      if (!this.canDownloadBundle) {
+        return;
+      }
+
+      const link = document.createElement('a');
+
+      link.href = bundleFileUrl(this.reportBundle.id);
+      link.click();
+    },
+
     toggleFilter(severity) {
       this.filters[severity] = !this.filters[severity];
     },
@@ -604,6 +625,15 @@ export default {
           data-testid="sr-health-engine-export"
           @click="exportJson">
           {{ t('sr.healthEngine.export') }}
+        </button>
+        <button
+          type="button"
+          class="btn role-secondary"
+          :disabled="!canDownloadBundle"
+          data-testid="sr-health-engine-download-bundle"
+          @click="downloadBundle">
+          <i class="icon icon-download" />
+          {{ t('sr.healthEngine.downloadBundle') }}
         </button>
         <button
           type="button"
