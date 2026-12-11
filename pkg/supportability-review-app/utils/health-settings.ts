@@ -134,7 +134,9 @@ function parseValue(value: unknown, defaultValue: string): string {
 
 // "true" / "false"; anything else (a hand-written value, garbage) is the default
 function parseBool(value: unknown, defaultValue: boolean): boolean {
-  const v = String(value ?? '').trim().toLowerCase();
+  const v = String(value ?? '')
+    .trim()
+    .toLowerCase();
 
   if (!v) {
     return defaultValue;

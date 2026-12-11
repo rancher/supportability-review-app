@@ -325,37 +325,37 @@ export default {
         <div class="hint">{{ t('sr.healthEngine.settings.advancedHint') }}</div>
 
         <h6>{{ t('sr.healthEngine.settings.networking') }}</h6>
-      <LabeledInput
-        v-model:value="httpProxy"
-        :maxlength="256"
-        :label="t('sr.healthEngine.settings.httpProxy')"
-        placeholder="http://proxy.example.com:8080" />
-      <LabeledInput
-        v-model:value="httpsProxy"
-        class="mt-10"
-        :maxlength="256"
-        :label="t('sr.healthEngine.settings.httpsProxy')"
-        placeholder="https://proxy.example.com:8080" />
-      <LabeledInput
-        v-model:value="noProxy"
-        class="mt-10"
-        :maxlength="256"
-        :label="t('sr.healthEngine.settings.noProxy')"
-        placeholder=".noproxy.com,127.0.0.1,localhost" />
+        <LabeledInput
+          v-model:value="httpProxy"
+          :maxlength="256"
+          :label="t('sr.healthEngine.settings.httpProxy')"
+          placeholder="http://proxy.example.com:8080" />
+        <LabeledInput
+          v-model:value="httpsProxy"
+          class="mt-10"
+          :maxlength="256"
+          :label="t('sr.healthEngine.settings.httpsProxy')"
+          placeholder="https://proxy.example.com:8080" />
+        <LabeledInput
+          v-model:value="noProxy"
+          class="mt-10"
+          :maxlength="256"
+          :label="t('sr.healthEngine.settings.noProxy')"
+          placeholder=".noproxy.com,127.0.0.1,localhost" />
 
-      <h6>{{ t('sr.healthEngine.settings.sonobuoyNamespace') }}</h6>
-      <LabeledInput v-model:value="sonobuoyNamespace" :maxlength="64" placeholder="sonobuoy" />
-      <div class="hint">{{ t('sr.healthEngine.settings.sonobuoyNamespaceHint') }}</div>
+        <h6>{{ t('sr.healthEngine.settings.sonobuoyNamespace') }}</h6>
+        <LabeledInput v-model:value="sonobuoyNamespace" :maxlength="64" placeholder="sonobuoy" />
+        <div class="hint">{{ t('sr.healthEngine.settings.sonobuoyNamespaceHint') }}</div>
 
-      <h6>{{ t('sr.healthEngine.settings.tolerations') }}</h6>
-      <Tolerations v-model:value="tolerations" />
+        <h6>{{ t('sr.healthEngine.settings.tolerations') }}</h6>
+        <Tolerations v-model:value="tolerations" />
 
-      <h6>{{ t('sr.healthEngine.settings.security') }}</h6>
-      <Checkbox v-model:value="enablePrivileged" class="mb-10" :label="t('sr.menuLabels.enablePrivileged')" />
-      <Checkbox
-        v-model:value="enableDataObfuscation"
-        class="mb-10"
-        :label="t('sr.menuLabels.enableDataObfuscation')" />
+        <h6>{{ t('sr.healthEngine.settings.security') }}</h6>
+        <Checkbox v-model:value="enablePrivileged" class="mb-10" :label="t('sr.menuLabels.enablePrivileged')" />
+        <Checkbox
+          v-model:value="enableDataObfuscation"
+          class="mb-10"
+          :label="t('sr.menuLabels.enableDataObfuscation')" />
       </template>
     </div>
 
