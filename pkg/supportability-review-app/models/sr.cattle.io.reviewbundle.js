@@ -1,6 +1,7 @@
 import SteveModel from '@shell/plugins/steve/steve-class';
 import { clone } from '@shell/utils/object';
 import { SUPPORTABILITY_REVIEW_PRODUCT_NAME } from '../config/types';
+import { bundleFileUrl } from '../utils/review-bundle';
 
 export default class ReviewBundle extends SteveModel {
   get detailLocation() {
@@ -51,13 +52,7 @@ export default class ReviewBundle extends SteveModel {
 
   async downloadThisBundle() {
     try {
-      this.downloadFromUrl(
-        '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-bundle-app-frontend-service:80/proxy/' +
-          '?key=' +
-          this.metadata.name +
-          '&type=file',
-        this.status?.fileName
-      );
+      this.downloadFromUrl(bundleFileUrl(this.id), this.status?.fileName);
     } catch (err) {
       this.$dispatch('growl/fromError', { title: 'Error downloading file', err }, { root: true });
     }

@@ -24,6 +24,12 @@ export function bundleDataUrl(name: string): string {
   return `${BUNDLE_STORE_URL}?key=${encodeURIComponent(name)}&type=data`;
 }
 
+// The collected bundle file itself, not the analyzer report: what a Prime customer
+// attaches to a support case. Only runs the operator has finished collecting have one.
+export function bundleFileUrl(name: string): string {
+  return `${BUNDLE_STORE_URL}?key=${encodeURIComponent(name)}&type=file`;
+}
+
 // A token for the collector to reach Rancher, for the bundles created on the Review Bundles
 // page: the operator rejects bundles without one unless they are collected through Fleet.
 export async function createApiToken(store: any): Promise<string> {

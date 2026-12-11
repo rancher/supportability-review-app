@@ -129,6 +129,7 @@ sr:
     title: Health & Compliance Engine
     run: Run Check Now
     export: Export JSON
+    downloadBundle: Download Bundle
     runFailed: Failed to start the health check
     pending: The health check is waiting for another collection to finish.
     running: The health check is collecting and analyzing data from the clusters. This can take a while.
