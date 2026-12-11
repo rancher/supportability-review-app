@@ -26,6 +26,18 @@ export const SCHEDULE_TIMES = Array.from(
 );
 export const SCHEDULE_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
+// The namespace sonobuoy runs in when nothing else is set.
+export const DEFAULT_SONOBUOY_NAMESPACE = 'sonobuoy';
+
+// A corev1.Toleration, as the Tolerations component builds them.
+export type Toleration = {
+  key?: string;
+  operator?: string;
+  value?: string;
+  effect?: string;
+  tolerationSeconds?: number;
+};
+
 export type HealthSettings = {
   /** The clusters to collect from; empty means every cluster */
   collectClusters: string[];
@@ -38,13 +50,32 @@ export type HealthSettings = {
   scheduleTime: string;
   /** One of SCHEDULE_DAYS, for the weekly schedule */
   scheduleDay: string;
+  /** The proxies the collectors reach Rancher and the registries through; empty means none */
+  httpProxy: string;
+  httpsProxy: string;
+  noProxy: string;
+  /** The namespace sonobuoy runs in */
+  sonobuoyNamespace: string;
+  /** Tolerations of the collector and analyzer pods; empty means none */
+  tolerations: Toleration[];
+  /** Let sonobuoy run privileged, to collect from SELinux enabled nodes */
+  enablePrivileged: boolean;
+  /** Obfuscate customer data in the collected bundle */
+  enableDataObfuscation: boolean;
 };
 
 export const DEFAULT_HEALTH_SETTINGS: HealthSettings = {
   collectClusters: [],
   schedule: SCHEDULE_MANUAL,
   scheduleTime: DEFAULT_SCHEDULE_TIME,
-  scheduleDay: DEFAULT_SCHEDULE_DAY
+  scheduleDay: DEFAULT_SCHEDULE_DAY,
+  httpProxy: '',
+  httpsProxy: '',
+  noProxy: '',
+  sonobuoyNamespace: DEFAULT_SONOBUOY_NAMESPACE,
+  tolerations: [],
+  enablePrivileged: false,
+  enableDataObfuscation: false
 };
 
 // What the operator reports in the status ConfigMap; every value is a string, empty when unset
@@ -101,6 +132,29 @@ function parseValue(value: unknown, defaultValue: string): string {
   return String(value ?? '').trim() || defaultValue;
 }
 
+// "true" / "false"; anything else (a hand-written value, garbage) is the default
+function parseBool(value: unknown, defaultValue: boolean): boolean {
+  const v = String(value ?? '').trim().toLowerCase();
+
+  if (!v) {
+    return defaultValue;
+  }
+
+  return v === 'true' || v === '1';
+}
+
+// The corev1.Toleration[] of the tolerations key; a JSON that is not an array
+// (or absent) means no tolerations, as in the operator
+function parseTolerations(value: unknown): Toleration[] {
+  try {
+    const parsed = JSON.parse(String(value ?? '[]'));
+
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 // What the operator reports in the status when it follows `settings`: the time and day
 // only when the schedule uses them
 export function expectedScheduleStatus(settings: HealthSettings) {
@@ -140,7 +194,14 @@ export async function loadHealthSettings(dispatch: any): Promise<HealthSettings>
     collectClusters: parseClusters(cm.data?.collectClusters),
     schedule: parseValue(cm.data?.schedule, SCHEDULE_MANUAL),
     scheduleTime: parseValue(cm.data?.scheduleTime, DEFAULT_SCHEDULE_TIME),
-    scheduleDay: parseValue(cm.data?.scheduleDay, DEFAULT_SCHEDULE_DAY)
+    scheduleDay: parseValue(cm.data?.scheduleDay, DEFAULT_SCHEDULE_DAY),
+    httpProxy: parseValue(cm.data?.httpProxy, ''),
+    httpsProxy: parseValue(cm.data?.httpsProxy, ''),
+    noProxy: parseValue(cm.data?.noProxy, ''),
+    sonobuoyNamespace: parseValue(cm.data?.sonobuoyNamespace, DEFAULT_SONOBUOY_NAMESPACE),
+    tolerations: parseTolerations(cm.data?.tolerations),
+    enablePrivileged: parseBool(cm.data?.enablePrivileged, false),
+    enableDataObfuscation: parseBool(cm.data?.enableDataObfuscation, false)
   };
 }
 
@@ -168,6 +229,19 @@ export async function saveHealthSettings(dispatch: any, settings: Partial<Health
   for (const key of ['schedule', 'scheduleTime', 'scheduleDay'] as const) {
     if (settings[key] !== undefined) {
       data[key] = settings[key] as string;
+    }
+  }
+  for (const key of ['httpProxy', 'httpsProxy', 'noProxy', 'sonobuoyNamespace'] as const) {
+    if (settings[key] !== undefined) {
+      data[key] = settings[key] as string;
+    }
+  }
+  if (settings.tolerations) {
+    data.tolerations = JSON.stringify(settings.tolerations);
+  }
+  for (const key of ['enablePrivileged', 'enableDataObfuscation'] as const) {
+    if (settings[key] !== undefined) {
+      data[key] = String(settings[key]);
     }
   }
   if (!Object.keys(data).length) {

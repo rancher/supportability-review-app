@@ -1,10 +1,13 @@
 <script>
 import { Banner } from '@components/Banner';
 import { Checkbox } from '@components/Form/Checkbox';
+import LabeledInput from '@components/Form/LabeledInput/LabeledInput.vue';
 import LabeledSelect from '@shell/components/form/LabeledSelect.vue';
+import Tolerations from '@shell/components/form/Tolerations';
 import {
   DEFAULT_SCHEDULE_DAY,
   DEFAULT_SCHEDULE_TIME,
+  DEFAULT_SONOBUOY_NAMESPACE,
   SCHEDULES,
   SCHEDULE_DAYS,
   SCHEDULE_MANUAL,
@@ -14,6 +17,17 @@ import {
 
 // The schedule keys of the settings
 const SCHEDULE_KEYS = ['schedule', 'scheduleTime', 'scheduleDay'];
+
+// The advanced options keys of the settings, shared with the Review Bundles form
+const ADVANCED_KEYS = [
+  'httpProxy',
+  'httpsProxy',
+  'noProxy',
+  'sonobuoyNamespace',
+  'tolerations',
+  'enablePrivileged',
+  'enableDataObfuscation'
+];
 
 // Adds `value` as it is when it is not one of `options`, such as a value written by
 // someone else, so it is shown until another is picked
@@ -34,7 +48,9 @@ export default {
   components: {
     Banner,
     Checkbox,
-    LabeledSelect
+    LabeledInput,
+    LabeledSelect,
+    Tolerations
   },
 
   props: {
@@ -74,9 +90,19 @@ export default {
       schedule: this.value.schedule || SCHEDULE_MANUAL,
       scheduleTime: this.value.scheduleTime || DEFAULT_SCHEDULE_TIME,
       scheduleDay: this.value.scheduleDay || DEFAULT_SCHEDULE_DAY,
+      httpProxy: this.value.httpProxy || '',
+      httpsProxy: this.value.httpsProxy || '',
+      noProxy: this.value.noProxy || '',
+      sonobuoyNamespace: this.value.sonobuoyNamespace || DEFAULT_SONOBUOY_NAMESPACE,
+      tolerations: [...(this.value.tolerations || [])],
+      enablePrivileged: !!this.value.enablePrivileged,
+      enableDataObfuscation: !!this.value.enableDataObfuscation,
       // The keys changed since the last `change`
       dirty: {},
-      timer: null
+      timer: null,
+      // The advanced options are hidden until asked for; hidden ones are still
+      // watched and saved, so a kubectl-changed value keeps working
+      showAdvanced: false
     };
   },
 
@@ -140,6 +166,30 @@ export default {
     },
     scheduleDay() {
       this.changed('scheduleDay');
+    },
+    httpProxy() {
+      this.changed('httpProxy');
+    },
+    httpsProxy() {
+      this.changed('httpsProxy');
+    },
+    noProxy() {
+      this.changed('noProxy');
+    },
+    sonobuoyNamespace() {
+      this.changed('sonobuoyNamespace');
+    },
+    tolerations: {
+      handler() {
+        this.changed('tolerations');
+      },
+      deep: true
+    },
+    enablePrivileged() {
+      this.changed('enablePrivileged');
+    },
+    enableDataObfuscation() {
+      this.changed('enableDataObfuscation');
     }
   },
 
@@ -164,9 +214,9 @@ export default {
       if (this.dirty.collectClusters && this.isPrime && this.isValid) {
         out.collectClusters = this.collectAll ? [] : [...this.collectClusters];
       }
-      for (const key of SCHEDULE_KEYS) {
+      for (const key of [...SCHEDULE_KEYS, ...ADVANCED_KEYS]) {
         if (this.dirty[key]) {
-          out[key] = this[key];
+          out[key] = key === 'tolerations' ? [...this[key]] : this[key];
         }
       }
 
@@ -261,6 +311,54 @@ export default {
       <div class="hint">{{ t('sr.healthEngine.settings.scheduleHint') }}</div>
     </div>
 
+    <div class="field advanced">
+      <button
+        type="button"
+        class="toggle"
+        data-testid="sr-health-engine-settings-advanced-toggle"
+        @click="showAdvanced = !showAdvanced">
+        <i class="icon" :class="showAdvanced ? 'icon-chevron-down' : 'icon-chevron-right'" />
+        {{ t('sr.healthEngine.settings.advanced') }}
+      </button>
+
+      <template v-if="showAdvanced">
+        <div class="hint">{{ t('sr.healthEngine.settings.advancedHint') }}</div>
+
+        <h6>{{ t('sr.healthEngine.settings.networking') }}</h6>
+      <LabeledInput
+        v-model:value="httpProxy"
+        :maxlength="256"
+        :label="t('sr.healthEngine.settings.httpProxy')"
+        placeholder="http://proxy.example.com:8080" />
+      <LabeledInput
+        v-model:value="httpsProxy"
+        class="mt-10"
+        :maxlength="256"
+        :label="t('sr.healthEngine.settings.httpsProxy')"
+        placeholder="https://proxy.example.com:8080" />
+      <LabeledInput
+        v-model:value="noProxy"
+        class="mt-10"
+        :maxlength="256"
+        :label="t('sr.healthEngine.settings.noProxy')"
+        placeholder=".noproxy.com,127.0.0.1,localhost" />
+
+      <h6>{{ t('sr.healthEngine.settings.sonobuoyNamespace') }}</h6>
+      <LabeledInput v-model:value="sonobuoyNamespace" :maxlength="64" placeholder="sonobuoy" />
+      <div class="hint">{{ t('sr.healthEngine.settings.sonobuoyNamespaceHint') }}</div>
+
+      <h6>{{ t('sr.healthEngine.settings.tolerations') }}</h6>
+      <Tolerations v-model:value="tolerations" />
+
+      <h6>{{ t('sr.healthEngine.settings.security') }}</h6>
+      <Checkbox v-model:value="enablePrivileged" class="mb-10" :label="t('sr.menuLabels.enablePrivileged')" />
+      <Checkbox
+        v-model:value="enableDataObfuscation"
+        class="mb-10"
+        :label="t('sr.menuLabels.enableDataObfuscation')" />
+      </template>
+    </div>
+
     <Banner v-if="status === 'error'" color="error">
       {{ t('sr.healthEngine.settings.saveFailed', { error: saveError || '' }, true) }}
     </Banner>
@@ -311,6 +409,32 @@ export default {
 
     & + .field {
       margin-top: 20px;
+    }
+
+    // The tolerations table needs more room than the single-column fields
+    &.advanced {
+      max-width: 800px;
+
+      // The heading that shows and hides the options, in the h4's style (the color
+      // of the h-css mixin the h4s of this panel use)
+      > .toggle {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0 0 10px;
+        padding: 0;
+        border: none;
+        background: none;
+        font-size: 16px;
+        font-weight: 400;
+        color: var(--body-text);
+        font-family: var(--title-font-family, unset);
+        cursor: pointer;
+      }
+
+      h6 {
+        margin: 16px 0 8px;
+      }
     }
   }
 

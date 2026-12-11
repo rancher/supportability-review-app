@@ -450,7 +450,9 @@ export default {
           throw new Error(this.t('sr.healthEngine.settings.noClusters'));
         }
 
-        await createHealthCheckBundle(this.$store, this.selectedClusters);
+        // The run collects with the advanced options from the settings, like a
+        // scheduled run does
+        await createHealthCheckBundle(this.$store, this.selectedClusters, this.settings);
       } catch (err) {
         this.$store.dispatch('growl/fromError', { title: this.t('sr.healthEngine.runFailed'), err }, { root: true });
       } finally {

@@ -1,5 +1,6 @@
 import { NORMAN } from '@shell/config/types';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
+import { DEFAULT_SONOBUOY_NAMESPACE, type HealthSettings } from './health-settings';
 
 // The operator's bundle store, reached through the local cluster's service proxy.
 export const BUNDLE_STORE_URL =
@@ -10,7 +11,8 @@ export const BUNDLE_STORE_URL =
 export const HEALTH_CHECK_LABEL = 'sr.cattle.io/source';
 export const HEALTH_CHECK_LABEL_VALUE = 'health-engine';
 
-export const DEFAULT_SONOBUOY_NAMESPACE = 'sonobuoy';
+// It lives with the settings now, which can change it; exported here as well, as it did.
+export { DEFAULT_SONOBUOY_NAMESPACE } from './health-settings';
 
 // spec.collectionMode of a ReviewBundle that the operator collects through Fleet, without
 // a Rancher token
@@ -67,10 +69,33 @@ export async function isRancherPrime(): Promise<boolean> {
 }
 
 // Starts a full collection and analysis of `collectClusters` (every cluster when empty;
-// local only on non-Prime installations). The operator collects in the fleet mode: each
+// local only on non-Prime installations), with the advanced options of `settings` (the
+// Engine defaults when a key is missing). The operator collects in the fleet mode: each
 // cluster collects itself, so no Rancher token is created.
-export async function createHealthCheckBundle(store: any, collectClusters: string[] = []): Promise<any> {
+export async function createHealthCheckBundle(
+  store: any,
+  collectClusters: string[] = [],
+  settings: Partial<HealthSettings> = {}
+): Promise<any> {
   const prime = await isRancherPrime();
+
+  const spec: Record<string, any> = {
+    collectionMode: COLLECTION_MODE_FLEET,
+    // Empty: the analyzer reports every collected cluster, not only local
+    analyzeClusters: [],
+    collectClusters: prime ? collectClusters : ['local'],
+    sonobuoyNamespace: settings.sonobuoyNamespace || DEFAULT_SONOBUOY_NAMESPACE,
+    httpProxy: settings.httpProxy || '',
+    httpsProxy: settings.httpsProxy || '',
+    noProxy: settings.noProxy || '',
+    enablePrivileged: !!settings.enablePrivileged,
+    enableDataObfuscation: !!settings.enableDataObfuscation
+  };
+
+  // Only written when set, so a run with the defaults has the same spec as before
+  if (settings.tolerations?.length) {
+    spec.tolerations = settings.tolerations;
+  }
 
   const bundle = await store.dispatch('management/create', {
     type: SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE,
@@ -78,18 +103,7 @@ export async function createHealthCheckBundle(store: any, collectClusters: strin
       generateName: 'health-check-',
       labels: { [HEALTH_CHECK_LABEL]: HEALTH_CHECK_LABEL_VALUE }
     },
-    spec: {
-      collectionMode: COLLECTION_MODE_FLEET,
-      // Empty: the analyzer reports every collected cluster, not only local
-      analyzeClusters: [],
-      collectClusters: prime ? collectClusters : ['local'],
-      sonobuoyNamespace: DEFAULT_SONOBUOY_NAMESPACE,
-      httpProxy: '',
-      httpsProxy: '',
-      noProxy: '',
-      enablePrivileged: false,
-      enableDataObfuscation: false
-    }
+    spec
   });
 
   return bundle.save();
