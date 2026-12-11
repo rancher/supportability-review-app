@@ -18,8 +18,12 @@ export const SCHEDULES = [SCHEDULE_DAILY, SCHEDULE_WEEKLY, SCHEDULE_MANUAL];
 // Nothing written means 02:00 UTC on Sundays, as before they could be chosen.
 export const DEFAULT_SCHEDULE_TIME = '02:00';
 export const DEFAULT_SCHEDULE_DAY = 'sunday';
-// The times offered: every hour
-export const SCHEDULE_TIMES = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
+// The times offered: every 10 minutes. The operator follows any HH:MM; these are
+// what the selector offers.
+export const SCHEDULE_TIMES = Array.from(
+  { length: 144 },
+  (_, i) => `${String(Math.floor(i / 6)).padStart(2, '0')}:${String((i % 6) * 10).padStart(2, '0')}`
+);
 export const SCHEDULE_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 export type HealthSettings = {
