@@ -1,4 +1,5 @@
 <script>
+import { reactive } from 'vue';
 import { MANAGEMENT } from '@shell/config/types';
 import Loading from '@shell/components/Loading';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
@@ -11,6 +12,20 @@ const ALL_NODES = '__all__';
 const DEFAULT_DAYS = 7;
 const MAX_DAYS = 365;
 const DEFAULT_OBFUSCATE = true;
+
+// The settings and the run in progress live at module scope, outside the
+// component. A download keeps running when the page is navigated away from
+// (leaving only destroys the component, not the async work), so reopening the
+// page shows the settings it was started with and its progress, and Download
+// stays disabled until the run finishes. A browser reload still resets it.
+const pageState = reactive({
+  running: false,
+  clusterId: null,
+  nodeName: null,
+  days: DEFAULT_DAYS,
+  obfuscate: DEFAULT_OBFUSCATE,
+  runs: []
+});
 
 function isReady(node) {
   return (node.status?.conditions || []).some((c) => c.type === 'Ready' && c.status === 'True');
@@ -43,16 +58,11 @@ export default {
 
   data() {
     return {
+      pageState,
       clusters: [],
-      clusterId: null,
       nodes: [],
       nodesLoading: false,
       nodesError: null,
-      nodeName: null,
-      days: DEFAULT_DAYS,
-      obfuscate: DEFAULT_OBFUSCATE,
-      runs: [],
-      running: false,
       // guards against a slow node list overwriting the one for a newer selection
       nodesRequest: 0
     };
@@ -62,6 +72,18 @@ export default {
     const clusters = await this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER });
 
     this.clusters = (clusters || []).filter((c) => c.isReady);
+
+    if (pageState.running) {
+      // Reopened while a download started before leaving the page is still
+      // running: keep its selection, settings and progress, just refresh the
+      // node list so the node select shows labels instead of the bare value.
+      if (pageState.clusterId) {
+        this.loadNodes(pageState.clusterId, { defaultNode: false });
+      }
+
+      return;
+    }
+
     const requested = this.$route.query?.cluster;
     const initial =
       (requested && this.clusters.find((c) => c.id === requested)) ||
@@ -83,7 +105,7 @@ export default {
     },
 
     cluster() {
-      return this.clusters.find((c) => c.id === this.clusterId);
+      return this.clusters.find((c) => c.id === pageState.clusterId);
     },
 
     clusterOptions() {
@@ -129,30 +151,30 @@ export default {
     },
 
     targetNodes() {
-      if (this.nodeName === ALL_NODES) {
+      if (pageState.nodeName === ALL_NODES) {
         return this.nodes.map((n) => n.metadata.name);
       }
 
-      return this.nodeName ? [this.nodeName] : [];
+      return pageState.nodeName ? [pageState.nodeName] : [];
     },
 
     targetLabel() {
-      if (!this.cluster || !this.nodeName) {
+      if (!this.cluster || !pageState.nodeName) {
         return '';
       }
 
       return this.t('sr.logDownloads.target', {
         cluster: this.cluster.nameDisplay,
-        node: this.nodeName === ALL_NODES ? this.t('sr.logDownloads.allNodesShort') : this.nodeName
+        node: pageState.nodeName === ALL_NODES ? this.t('sr.logDownloads.allNodesShort') : pageState.nodeName
       });
     },
 
     finished() {
-      return this.runs.length > 0 && this.runs.every((r) => r.state !== 'running');
+      return pageState.runs.length > 0 && pageState.runs.every((r) => r.state !== 'running');
     },
 
     canDownload() {
-      return !this.running && !!this.cluster && this.targetNodes.length > 0;
+      return !pageState.running && !!this.cluster && this.targetNodes.length > 0;
     },
 
     // Static: cluster and node are always preselected, so every step is shown as done.
@@ -162,13 +184,21 @@ export default {
   },
 
   methods: {
-    async selectCluster(id) {
-      this.clusterId = id;
-      this.nodeName = null;
+    selectCluster(id) {
+      if (pageState.running) {
+        return;
+      }
+
+      pageState.clusterId = id;
+      pageState.nodeName = null;
       this.nodes = [];
       this.nodesError = null;
-      this.runs = [];
+      pageState.runs = [];
 
+      this.loadNodes(id);
+    },
+
+    async loadNodes(id, { defaultNode = true } = {}) {
       if (!id) {
         return;
       }
@@ -189,7 +219,10 @@ export default {
         this.nodes = (res?.data || [])
           .filter((n) => n.metadata?.labels?.['kubernetes.io/os'] !== 'windows')
           .sort((a, b) => a.metadata.name.localeCompare(b.metadata.name));
-        this.nodeName = this.nodes.length ? ALL_NODES : null;
+
+        if (defaultNode && !pageState.running) {
+          pageState.nodeName = this.nodes.length ? ALL_NODES : null;
+        }
       } catch (err) {
         if (request === this.nodesRequest) {
           this.nodesError = err?.message || err?._statusText || String(err);
@@ -202,15 +235,19 @@ export default {
     },
 
     selectNode(name) {
-      this.nodeName = name;
-      this.runs = [];
+      if (pageState.running) {
+        return;
+      }
+
+      pageState.nodeName = name;
+      pageState.runs = [];
     },
 
     reset() {
       const initial = this.clusters.find((c) => c.isLocal) || this.clusters[0];
 
-      this.days = DEFAULT_DAYS;
-      this.obfuscate = DEFAULT_OBFUSCATE;
+      pageState.days = DEFAULT_DAYS;
+      pageState.obfuscate = DEFAULT_OBFUSCATE;
       this.selectCluster(initial?.id || null);
     },
 
@@ -219,13 +256,18 @@ export default {
         return;
       }
 
-      const days = Math.min(MAX_DAYS, Math.max(1, Math.floor(Number(this.days)) || DEFAULT_DAYS));
+      const days = Math.min(MAX_DAYS, Math.max(1, Math.floor(Number(pageState.days)) || DEFAULT_DAYS));
       const cluster = this.cluster;
       const nodes = [...this.targetNodes];
+      // The run outlives this component when the page is navigated away
+      // from, so it must not touch the instance once started.
+      const ctx = this.ctx;
+      const notify = this.notify;
+      const obfuscate = pageState.obfuscate;
 
-      this.days = days;
-      this.running = true;
-      this.runs = nodes.map((node) => ({
+      pageState.days = days;
+      pageState.running = true;
+      pageState.runs = nodes.map((node) => ({
         node,
         state: 'running',
         message: this.t('sr.supportBundle.phaseStarting'),
@@ -234,21 +276,21 @@ export default {
       }));
 
       try {
-        const registry = await getConfiguredRegistry(this.ctx);
+        const registry = await getConfiguredRegistry(ctx);
 
         await Promise.all(
           nodes.map((node, i) =>
-            collectNodeBundle(this.ctx, cluster, node, days, registry, {
-              notify: this.notify,
-              obfuscate: this.obfuscate,
+            collectNodeBundle(ctx, cluster, node, days, registry, {
+              notify,
+              obfuscate,
               onProgress: (p) => {
-                this.runs[i] = { ...this.runs[i], ...p };
+                pageState.runs[i] = { ...pageState.runs[i], ...p };
               }
             })
           )
         );
       } finally {
-        this.running = false;
+        pageState.running = false;
       }
     }
   }
@@ -280,10 +322,10 @@ export default {
       <div class="body">
         <div class="field">
           <LabeledSelect
-            :value="clusterId"
+            :value="pageState.clusterId"
             :options="clusterOptions"
             :label="t('sr.logDownloads.clusterLabel')"
-            :disabled="running"
+            :disabled="pageState.running"
             :searchable="true"
             required
             data-testid="sr-log-downloads-cluster"
@@ -293,11 +335,11 @@ export default {
 
         <div class="field">
           <LabeledSelect
-            :value="nodeName"
+            :value="pageState.nodeName"
             :options="nodeOptions"
             :label="t('sr.logDownloads.nodeLabel')"
             :loading="nodesLoading"
-            :disabled="running || !cluster"
+            :disabled="pageState.running || !cluster"
             :searchable="true"
             required
             data-testid="sr-log-downloads-node"
@@ -313,21 +355,21 @@ export default {
 
         <div class="field days">
           <LabeledInput
-            v-model:value.number="days"
+            v-model:value.number="pageState.days"
             type="number"
             min="1"
             max="365"
-            :disabled="running"
+            :disabled="pageState.running"
             :label="t('sr.supportBundle.daysLabel')" />
           <Checkbox
-            v-model:value="obfuscate"
+            v-model:value="pageState.obfuscate"
             class="mt-10"
-            :disabled="running"
+            :disabled="pageState.running"
             :label="t('sr.logDownloads.obfuscateLabel')" />
         </div>
 
-        <div v-if="runs.length" class="status-box" :class="{ done: finished }">
-          <div v-for="run in runs" :key="run.node" class="status-row">
+        <div v-if="pageState.runs.length" class="status-box" :class="{ done: finished }">
+          <div v-for="run in pageState.runs" :key="run.node" class="status-row">
             <div class="status-title">
               <span>
                 <i v-if="run.state === 'running'" class="icon icon-spinner icon-spin text-info" />
@@ -348,7 +390,7 @@ export default {
       <div class="footer">
         <div class="target">{{ targetLabel }}</div>
         <div class="buttons">
-          <button type="button" class="btn role-secondary" :disabled="running" @click="reset">
+          <button type="button" class="btn role-secondary" :disabled="pageState.running" @click="reset">
             {{ t('sr.logDownloads.reset') }}
           </button>
           <button
