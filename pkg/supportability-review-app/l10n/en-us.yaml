@@ -245,6 +245,7 @@ sr:
     target: 'Target: { cluster } / { node }'
     reset: Reset
     download: Download
+    obfuscateLabel: Obfuscate IP address
     noNotificationCenter: Rancher versions before 2.12 have no Notification Center, so progress is only shown on this page. Keep this page open until the download finishes.
 
 typeLabel:

@@ -3,12 +3,14 @@ import { MANAGEMENT } from '@shell/config/types';
 import Loading from '@shell/components/Loading';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { LabeledInput } from '@components/Form/LabeledInput';
+import { Checkbox } from '@components/Form/Checkbox';
 import { Banner } from '@components/Banner';
 import { collectNodeBundle, getConfiguredRegistry, hasNotificationCenter, storeContext } from '../utils/support-bundle';
 
 const ALL_NODES = '__all__';
 const DEFAULT_DAYS = 7;
 const MAX_DAYS = 365;
+const DEFAULT_OBFUSCATE = true;
 
 function isReady(node) {
   return (node.status?.conditions || []).some((c) => c.type === 'Ready' && c.status === 'True');
@@ -37,7 +39,7 @@ function nodeRoles(node) {
 export default {
   name: 'LogDownloadsPage',
 
-  components: { Loading, LabeledSelect, LabeledInput, Banner },
+  components: { Loading, LabeledSelect, LabeledInput, Checkbox, Banner },
 
   data() {
     return {
@@ -48,6 +50,7 @@ export default {
       nodesError: null,
       nodeName: null,
       days: DEFAULT_DAYS,
+      obfuscate: DEFAULT_OBFUSCATE,
       runs: [],
       running: false,
       // guards against a slow node list overwriting the one for a newer selection
@@ -207,6 +210,7 @@ export default {
       const initial = this.clusters.find((c) => c.isLocal) || this.clusters[0];
 
       this.days = DEFAULT_DAYS;
+      this.obfuscate = DEFAULT_OBFUSCATE;
       this.selectCluster(initial?.id || null);
     },
 
@@ -236,6 +240,7 @@ export default {
           nodes.map((node, i) =>
             collectNodeBundle(this.ctx, cluster, node, days, registry, {
               notify: this.notify,
+              obfuscate: this.obfuscate,
               onProgress: (p) => {
                 this.runs[i] = { ...this.runs[i], ...p };
               }
@@ -314,6 +319,11 @@ export default {
             max="365"
             :disabled="running"
             :label="t('sr.supportBundle.daysLabel')" />
+          <Checkbox
+            v-model:value="obfuscate"
+            class="mt-10"
+            :disabled="running"
+            :label="t('sr.logDownloads.obfuscateLabel')" />
         </div>
 
         <div v-if="runs.length" class="status-box" :class="{ done: finished }">
