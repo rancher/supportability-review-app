@@ -21,7 +21,13 @@ const BUNDLE_MOUNT_PATH = `${HOST_MOUNT_PATH}${BUNDLE_HOST_PATH}`;
 
 const BLOB_FOLD_BYTES = 64 * 1024 * 1024;
 
-function logCollectorPodSpec(nodeName: string, podName: string, days: number, registry: string): any {
+function logCollectorPodSpec(
+  nodeName: string,
+  podName: string,
+  days: number,
+  registry: string,
+  obfuscate: boolean
+): any {
   const image = registry ? `${registry}/${LOG_COLLECTOR_IMAGE}` : LOG_COLLECTOR_IMAGE;
 
   return {
@@ -43,7 +49,11 @@ function logCollectorPodSpec(nodeName: string, podName: string, days: number, re
         {
           name: LOG_COLLECTOR_CONTAINER,
           image,
-          command: ['bash', '-c', `rancher2_logs_collector.sh -D -s ${days} -d ${BUNDLE_HOST_PATH}`],
+          command: [
+            'bash',
+            '-c',
+            `rancher2_logs_collector.sh -D -s ${days}${obfuscate ? ' -o' : ''} -d ${BUNDLE_HOST_PATH}`
+          ],
           resources: {
             requests: { 'ephemeral-storage': '1Gi', memory: '250Mi' },
             limits: { 'ephemeral-storage': BUNDLE_STORAGE_LIMIT, memory: '1Gi' }
@@ -323,6 +333,8 @@ export interface CollectBundleOptions {
   // Called on every phase change, e.g. to render progress inline on a page
   // eslint-disable-next-line no-unused-vars
   onProgress?: (progress: BundleProgress) => void;
+  // Pass -o to the collector to obfuscate IP addresses in the bundle
+  obfuscate?: boolean;
 }
 
 // Collects a support bundle from one node of `cluster` (a management.cattle.io.cluster
@@ -336,7 +348,7 @@ export async function collectNodeBundle(
   imageRegistry: string,
   opts: CollectBundleOptions = {}
 ): Promise<void> {
-  const { notify = true, onProgress } = opts;
+  const { notify = true, onProgress, obfuscate = false } = opts;
   const podName = `log-collector-${nodeName}-${Math.random().toString(36).slice(2, 7)}`;
   const podId = `${LOG_COLLECTOR_NAMESPACE}/${podName}`;
   const title = t(ctx, 'sr.supportBundle.taskTitle', { node: nodeName });
@@ -355,7 +367,7 @@ export async function collectNodeBundle(
   try {
     console.log(`[SR] creating log collector pod ${podId} on node ${nodeName} (cluster ${cluster?.id})`);
     await cluster.doAction('apply', {
-      yaml: jsyaml.dump(logCollectorPodSpec(nodeName, podName, logDays, imageRegistry)),
+      yaml: jsyaml.dump(logCollectorPodSpec(nodeName, podName, logDays, imageRegistry, obfuscate)),
       defaultNamespace: LOG_COLLECTOR_NAMESPACE
     });
     created = true;
