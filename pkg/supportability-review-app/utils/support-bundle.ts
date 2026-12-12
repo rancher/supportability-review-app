@@ -21,12 +21,28 @@ const BUNDLE_MOUNT_PATH = `${HOST_MOUNT_PATH}${BUNDLE_HOST_PATH}`;
 
 const BLOB_FOLD_BYTES = 64 * 1024 * 1024;
 
+// What the collector script should gather on the node:
+// - 'cluster': cluster information only (-C): k8s objects, pod logs via the
+//   kube-apiserver, Rancher CRDs. Only meaningful once per cluster, on a
+//   server/control-plane node.
+// - 'node': node information only (-N): OS, container runtime, local logs,
+//   certificates, etcd. Meant to run on every node.
+// - 'both': no flag, the script default; both scopes in one bundle.
+export type CollectorScope = 'both' | 'cluster' | 'node';
+
+const SCOPE_FLAGS: Record<CollectorScope, string> = {
+  both: '',
+  cluster: ' -C',
+  node: ' -N'
+};
+
 function logCollectorPodSpec(
   nodeName: string,
   podName: string,
   days: number,
   registry: string,
-  obfuscate: boolean
+  obfuscate: boolean,
+  scope: CollectorScope
 ): any {
   const image = registry ? `${registry}/${LOG_COLLECTOR_IMAGE}` : LOG_COLLECTOR_IMAGE;
 
@@ -52,7 +68,7 @@ function logCollectorPodSpec(
           command: [
             'bash',
             '-c',
-            `rancher2_logs_collector.sh -D -s ${days}${obfuscate ? ' -o' : ''} -d ${BUNDLE_HOST_PATH}`
+            `rancher2_logs_collector.sh -D -s ${days}${obfuscate ? ' -o' : ''}${SCOPE_FLAGS[scope]} -d ${BUNDLE_HOST_PATH}`
           ],
           resources: {
             requests: { 'ephemeral-storage': '1Gi', memory: '250Mi' },
@@ -236,9 +252,13 @@ function execCollect(pod: any, command: string[]): Promise<Blob> {
 
 function buildFilename(tarballPath: string, nodeName: string): string {
   const original = tarballPath.split('/').pop() || '';
+  // The script tags the archive with -cluster (or -node) when it collects only
+  // one scope. Keep the -cluster marker on the downloaded name so the single
+  // cluster-wide bundle of a multi-node run is recognizable.
+  const scopeTag = /-cluster-\d{4}-/.test(original) ? '-cluster' : '';
   const timestamp = original.match(/-(\d{4}-\d{2}-\d{2}_\d{2}_\d{2}_\d{2}\.tar\.gz)$/);
 
-  return timestamp ? `${nodeName}-${timestamp[1]}` : original || `${nodeName}.tar.gz`;
+  return timestamp ? `${nodeName}${scopeTag}-${timestamp[1]}` : original || `${nodeName}.tar.gz`;
 }
 
 function downloadBlob(blob: Blob, filename: string): void {
@@ -335,6 +355,8 @@ export interface CollectBundleOptions {
   onProgress?: (progress: BundleProgress) => void;
   // Pass -o to the collector to obfuscate IP addresses in the bundle
   obfuscate?: boolean;
+  // Pass -C / -N to limit what the collector gathers on this node (see CollectorScope)
+  scope?: CollectorScope;
 }
 
 // Collects a support bundle from one node of `cluster` (a management.cattle.io.cluster
@@ -348,7 +370,7 @@ export async function collectNodeBundle(
   imageRegistry: string,
   opts: CollectBundleOptions = {}
 ): Promise<void> {
-  const { notify = true, onProgress, obfuscate = false } = opts;
+  const { notify = true, onProgress, obfuscate = false, scope = 'both' } = opts;
   const podName = `log-collector-${nodeName}-${Math.random().toString(36).slice(2, 7)}`;
   const podId = `${LOG_COLLECTOR_NAMESPACE}/${podName}`;
   const title = t(ctx, 'sr.supportBundle.taskTitle', { node: nodeName });
@@ -367,7 +389,7 @@ export async function collectNodeBundle(
   try {
     console.log(`[SR] creating log collector pod ${podId} on node ${nodeName} (cluster ${cluster?.id})`);
     await cluster.doAction('apply', {
-      yaml: jsyaml.dump(logCollectorPodSpec(nodeName, podName, logDays, imageRegistry, obfuscate)),
+      yaml: jsyaml.dump(logCollectorPodSpec(nodeName, podName, logDays, imageRegistry, obfuscate, scope)),
       defaultNamespace: LOG_COLLECTOR_NAMESPACE
     });
     created = true;

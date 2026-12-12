@@ -31,14 +31,19 @@ function isReady(node) {
   return (node.status?.conditions || []).some((c) => c.type === 'Ready' && c.status === 'True');
 }
 
+function isControlPlane(node) {
+  const labels = node.metadata?.labels || {};
+
+  return (
+    labels['node-role.kubernetes.io/control-plane'] === 'true' || labels['node-role.kubernetes.io/master'] === 'true'
+  );
+}
+
 function nodeRoles(node) {
   const labels = node.metadata?.labels || {};
   const roles = [];
 
-  if (
-    labels['node-role.kubernetes.io/control-plane'] === 'true' ||
-    labels['node-role.kubernetes.io/master'] === 'true'
-  ) {
+  if (isControlPlane(node)) {
     roles.push('roleControlPlane');
   }
   if (labels['node-role.kubernetes.io/etcd'] === 'true') {
@@ -152,10 +157,12 @@ export default {
 
     targetNodes() {
       if (pageState.nodeName === ALL_NODES) {
-        return this.nodes.map((n) => n.metadata.name);
+        return this.nodes;
       }
 
-      return pageState.nodeName ? [pageState.nodeName] : [];
+      return pageState.nodeName
+        ? [this.nodes.find((n) => n.metadata.name === pageState.nodeName) || { metadata: { name: pageState.nodeName } }]
+        : [];
     },
 
     targetLabel() {
@@ -265,10 +272,32 @@ export default {
       const notify = this.notify;
       const obfuscate = pageState.obfuscate;
 
+      // With several nodes targeted, collect the cluster information once
+      // instead of repeating it in every bundle: the designated node (a ready
+      // control-plane node if there is one) collects both scopes (-C -N), and
+      // every other node collects node information only (-N). No node's own
+      // information is lost, and the cluster information appears exactly once.
+      let clusterScopeNode = null;
+
+      if (nodes.length > 1) {
+        const controlPlanes = nodes.filter(isControlPlane);
+
+        clusterScopeNode = controlPlanes.find(isReady) || nodes.find(isReady) || controlPlanes[0] || nodes[0];
+      }
+
+      const scopeFor = (node) => (!clusterScopeNode || node === clusterScopeNode ? 'both' : 'node');
+
+      const scopeLabelKeys = {
+        cluster: 'sr.logDownloads.scopeCluster',
+        node: 'sr.logDownloads.scopeNode',
+        both: 'sr.logDownloads.scopeBoth'
+      };
+
       pageState.days = days;
       pageState.running = true;
       pageState.runs = nodes.map((node) => ({
-        node,
+        node: node.metadata.name,
+        scopeLabel: this.t(scopeLabelKeys[scopeFor(node)]),
         state: 'running',
         message: this.t('sr.supportBundle.phaseStarting'),
         progress: 0,
@@ -280,9 +309,10 @@ export default {
 
         await Promise.all(
           nodes.map((node, i) =>
-            collectNodeBundle(ctx, cluster, node, days, registry, {
+            collectNodeBundle(ctx, cluster, node.metadata.name, days, registry, {
               notify,
               obfuscate,
+              scope: scopeFor(node),
               onProgress: (p) => {
                 pageState.runs[i] = { ...pageState.runs[i], ...p };
               }
@@ -376,6 +406,7 @@ export default {
                 <i v-else-if="run.state === 'success'" class="icon icon-checkmark text-success" />
                 <i v-else class="icon icon-error text-error" />
                 <strong>{{ run.node }}</strong>
+                <span class="scope-tag">{{ run.scopeLabel }}</span>
               </span>
               <span class="pct">{{ run.progress }}%</span>
             </div>
@@ -512,6 +543,15 @@ $wizard-width: 780px;
 
     .icon {
       margin-right: 6px;
+    }
+
+    .scope-tag {
+      margin-left: 8px;
+      font-size: 11px;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 0 6px;
     }
   }
 
