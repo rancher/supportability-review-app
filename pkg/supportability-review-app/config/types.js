@@ -11,7 +11,8 @@ export const SR_APP_PAGES = {
   DASHBOARD: 'dashboard',
   LOG_DOWNLOADS: 'log-downloads',
   CLUSTER_SUMMARY: 'cluster-summary',
-  HEALTH_ENGINE: 'health-engine'
+  HEALTH_ENGINE: 'health-engine',
+  LIZ: 'liz'
 };
 
 export const SR_CHARTS = {

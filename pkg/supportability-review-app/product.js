@@ -106,6 +106,17 @@ export function init($extension, store) {
     route: createRoute(SR_APP_PAGES.LOG_DOWNLOADS, {})
   });
 
+  // the Liz chat page, listed below Log Downloads. It shows the chat backend's
+  // healthz state and the digest evidence of a run; sending questions needs the
+  // backend's /ask, which comes in the next step.
+  virtualType({
+    labelKey: 'sr.menuLabels.liz',
+    label: 'Liz (100% Local)',
+    name: SR_APP_PAGES.LIZ,
+    weight: 6.5,
+    route: createRoute(SR_APP_PAGES.LIZ, {})
+  });
+
   // Review Bundles is no longer a page of its own: the Health & Compliance
   // Engine runs the collections, and the runs' details are reached from there.
 
@@ -114,6 +125,7 @@ export function init($extension, store) {
     SR_APP_PAGES.DASHBOARD,
     SR_APP_PAGES.CLUSTER_SUMMARY,
     SR_APP_PAGES.HEALTH_ENGINE,
-    SR_APP_PAGES.LOG_DOWNLOADS
+    SR_APP_PAGES.LOG_DOWNLOADS,
+    SR_APP_PAGES.LIZ
   ]);
 }

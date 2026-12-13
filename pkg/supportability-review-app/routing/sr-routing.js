@@ -3,6 +3,7 @@ import Dashboard from '../pages/DashboardPage.vue';
 import LogDownloads from '../pages/LogDownloadsPage.vue';
 import ClusterSummary from '../pages/ClusterSummaryPage.vue';
 import HealthEngine from '../pages/HealthEnginePage.vue';
+import Liz from '../pages/LizPage.vue';
 import { SUPPORTABILITY_REVIEW_PRODUCT_NAME, BLANK_CLUSTER, SR_APP_PAGES } from '../config/types';
 
 const routes = [
@@ -41,6 +42,16 @@ const routes = [
     name: `${SUPPORTABILITY_REVIEW_PRODUCT_NAME}-c-cluster-${SR_APP_PAGES.LOG_DOWNLOADS}`,
     path: `/${SUPPORTABILITY_REVIEW_PRODUCT_NAME}/c/:cluster/${SR_APP_PAGES.LOG_DOWNLOADS}`,
     component: LogDownloads,
+    meta: {
+      product: SUPPORTABILITY_REVIEW_PRODUCT_NAME,
+      cluster: BLANK_CLUSTER,
+      pkg: SUPPORTABILITY_REVIEW_PRODUCT_NAME
+    }
+  },
+  {
+    name: `${SUPPORTABILITY_REVIEW_PRODUCT_NAME}-c-cluster-${SR_APP_PAGES.LIZ}`,
+    path: `/${SUPPORTABILITY_REVIEW_PRODUCT_NAME}/c/:cluster/${SR_APP_PAGES.LIZ}`,
+    component: Liz,
     meta: {
       product: SUPPORTABILITY_REVIEW_PRODUCT_NAME,
       cluster: BLANK_CLUSTER,
