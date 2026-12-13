@@ -679,8 +679,9 @@ export default {
       color: var(--muted);
 
       &.success {
-        color: var(--success);
-        border-color: var(--success);
+        color: var(--on-success-banner, var(--success-text));
+        background: var(--success-badge, var(--success));
+        border-color: var(--success-badge, var(--success));
       }
 
       &.warning {
@@ -694,8 +695,13 @@ export default {
       }
 
       &.error {
-        color: var(--error);
-        border-color: var(--error);
+        // Match the warning chip: badge as the fill, banner text on it. The
+        // state colors are not promised readable as text alone on the page
+        // background, so the chip carries them the way the engine page's
+        // status controls and the EOL components do.
+        color: var(--on-error-banner, var(--error-text));
+        background: var(--error-badge, var(--error));
+        border-color: var(--error-badge, var(--error));
       }
     }
 
