@@ -77,7 +77,7 @@ export default {
       selectedRunId: null,
       question: '',
       // The conversation. Stateless by design (§5.2): this array is the whole
-      // history, and the close button is what clears it. Assistant messages
+      // history, and the reset button is what clears it. Assistant messages
       // carry the live state of their stream while it answers (§5.3).
       messages: []
     };
@@ -506,11 +506,13 @@ export default {
         <span v-if="modelTag" class="liz-model-tag" :title="health ? health.endpoint : ''">Ollama: {{ modelTag }}</span>
         <button
           type="button"
-          class="liz-reset-btn"
-          :title="t('sr.liz.reset')"
+          class="btn role-secondary btn-sm"
+          :disabled="!messages.length"
+          :title="t('sr.liz.resetTooltip')"
           data-testid="sr-liz-reset"
           @click="resetChat">
-          <i class="icon icon-close" />
+          <i class="icon icon-refresh" />
+          {{ t('sr.liz.reset') }}
         </button>
       </div>
     </div>
@@ -712,21 +714,6 @@ export default {
       border: 1px solid var(--border);
       border-radius: var(--border-radius);
       white-space: nowrap;
-    }
-
-    .liz-reset-btn {
-      background: transparent;
-      border: none;
-      color: var(--muted);
-      font-size: 16px;
-      cursor: pointer;
-      padding: 4px 8px;
-      border-radius: var(--border-radius);
-
-      &:hover {
-        color: var(--body-text);
-        background-color: var(--primary-hover-bg, var(--box-bg));
-      }
     }
   }
 
