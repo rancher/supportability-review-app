@@ -6,7 +6,7 @@ import ShellSelect from '@shell/components/form/Select';
 import { Banner } from '@components/Banner';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
 import LizSettingsPanel from '../components/LizSettingsPanel.vue';
-import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
+import { SUPPORTABILITY_REVIEW_PRODUCT_NAME, SUPPORTABILITY_REVIEW_CRD_IDS, SR_APP_PAGES } from '../config/types';
 import { HEALTH_CHECK_LABEL, HEALTH_CHECK_LABEL_VALUE } from '../utils/review-bundle';
 import {
   DEFAULT_AI_OLLAMA_URL,
@@ -121,6 +121,20 @@ export default {
 
     hasRuns() {
       return !!this.completedBundles.length;
+    },
+
+    // A run exists but has not completed: the data is being collected, so the
+    // message asks to wait instead of asking to collect
+    hasBundles() {
+      return !!this.healthBundles.length;
+    },
+
+    // Where a customer without collected data is pointed to produce it
+    engineRoute() {
+      return {
+        name: `${SUPPORTABILITY_REVIEW_PRODUCT_NAME}-c-cluster-${SR_APP_PAGES.HEALTH_ENGINE}`,
+        params: { cluster: this.$route.params.cluster }
+      };
     },
 
     dateTimeFormat() {
@@ -398,7 +412,15 @@ export default {
 
       <div class="liz-footer">
         <div v-if="!hasRuns" class="liz-no-runs" data-testid="sr-liz-no-runs">
-          {{ t('sr.liz.noRuns') }}
+          <i class="icon icon-info" />
+          <span>{{ t(hasBundles ? 'sr.liz.noRunsCollecting' : 'sr.liz.noRuns') }}</span>
+          <router-link
+            v-if="!hasBundles"
+            :to="engineRoute"
+            class="btn btn-sm role-primary"
+            data-testid="sr-liz-collect">
+            {{ t('sr.liz.noRunsCollect') }}
+          </router-link>
         </div>
 
         <div class="liz-input-box" :class="{ disabled: !runBundle }">
@@ -588,9 +610,16 @@ export default {
     border-top: 1px solid var(--border);
 
     .liz-no-runs {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
       margin-bottom: 10px;
+      padding: 8px 12px;
       font-size: 13px;
       color: var(--muted);
+      border: 1px dashed var(--border);
+      border-radius: var(--border-radius);
     }
 
     .liz-input-box {

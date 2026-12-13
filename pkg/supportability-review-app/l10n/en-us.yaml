@@ -259,10 +259,12 @@ sr:
     comingSoon: Answering questions arrives with the chat backend's /ask endpoint.
     latestRun: '{ date } (Latest)'
     run: 'Run:'
-    noRuns: Ask Liz once a health check run has completed. Open the Health & Compliance Engine and click Run Check Now to collect the data an answer would be based on.
+    noRuns: Liz answers from collected data, and none has been collected yet.
+    noRunsCollecting: Liz answers from collected data, which is being collected right now. Ask once a run completes.
+    noRunsCollect: Collect data with the Health & Compliance Engine
     input:
       placeholder: Ask Liz a question (100% local)...
-      placeholderNoRun: A completed health check run is needed first...
+      placeholderNoRun: There is no collected data yet...
     pill:
       local: 100% Local
       inferenceOffline: Local • Inference Offline
