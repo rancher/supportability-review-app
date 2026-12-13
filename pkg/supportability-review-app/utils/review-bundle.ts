@@ -5,6 +5,12 @@ import { DEFAULT_SONOBUOY_NAMESPACE, type HealthSettings } from './health-settin
 export const BUNDLE_STORE_URL =
   '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-bundle-app-frontend-service:80/proxy/';
 
+// The chat backend, reached the same way. Its API lives under /v1/ (§4 of the chat
+// backend API design); healthz, the digests, and the answer streams follow later all
+// hang below this URL.
+export const CHAT_BACKEND_URL =
+  '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-chat-backend:80/proxy/v1/';
+
 // Set on the ReviewBundles created by the Health & Compliance Engine, so the page
 // can tell its runs apart from the bundles created on the Review Bundles page.
 export const HEALTH_CHECK_LABEL = 'sr.cattle.io/source';
@@ -31,7 +37,7 @@ export function bundleFileUrl(name: string): string {
   return `${BUNDLE_STORE_URL}?key=${encodeURIComponent(name)}&type=file`;
 }
 
-async function getJson(url: string): Promise<any> {
+export async function getJson(url: string): Promise<any> {
   const response = await fetch(url, {
     headers: {
       'Content-Type': 'application/json',

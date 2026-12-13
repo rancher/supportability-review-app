@@ -27,6 +27,7 @@ sr:
     clusterSummary: Manager & Cluster Summary
     healthEngine: Health & Compliance Engine
     logDownloads: Log Downloads
+    liz: Liz (100% Local)
     upSell: We show up to 5 failures/warnings; for more results, remediations, or support, please contact us at <a href="mailto:{ mail }">{ mail }</a>.
     forCommunityUser0: Prime customers can collect the data bundle for their entire Rancher environment. Non-prime users can only collect the data bundle for their local cluster.
     enablePrivileged: Collect data from SELinux enabled node
@@ -250,6 +251,63 @@ sr:
     scopeNode: node info
     scopeBoth: cluster + node info
     noNotificationCenter: Rancher versions before 2.12 have no Notification Center, so progress is only shown on this page. Keep this page open until the download finishes.
+  liz:
+    title: Liz
+    subtitle: AI Assistant • In-Cluster Inference (0 Bytes External Egress)
+    reset: Reset conversation
+    intro: Ask Liz about your clusters, grounded in the results of a health check run. Answers arrive as a stream from the local Ollama. Sending questions is not wired up yet; below you can see the evidence of the newest run, and in Settings the endpoint it would go to.
+    comingSoon: Answering questions arrives with the chat backend's /ask endpoint.
+    latestRun: '{ date } (Latest)'
+    run: 'Run:'
+    noRuns: Ask Liz once a health check run has completed. Open the Health & Compliance Engine and click Run Check Now to collect the data an answer would be based on.
+    input:
+      placeholder: Ask Liz a question (100% local)...
+      placeholderNoRun: A completed health check run is needed first...
+    pill:
+      local: 100% Local
+      inferenceOffline: Local • Inference Offline
+      storeUnreachable: Local • Store Unreachable
+      backendUnreachable: Chat Backend Unreachable
+      checking: Checking...
+    issue:
+      store: The bundle store cannot be reached
+      ollama: The model endpoint cannot be reached
+    egress:
+      local: '<strong>100% Local & Air-Gapped:</strong> answers are produced in-cluster by your own Ollama. Nothing leaves the network.'
+      external: '<strong>External endpoint:</strong> run digests are sent to { endpoint }. Only endpoints without authentication are supported.'
+      externalWarning: 'This endpoint is outside the cluster default: the digest of every run would be sent to { endpoint } as questions are asked. Only unauthenticated endpoints work.'
+    digest:
+      title: Evidence for answers
+      loading: Reading the run's digest. The first read generates it, which takes a moment.
+      notReady: The collection of this run has not finished, so there is no digest to show yet.
+      failed: 'The digest could not be read: { error }'
+      retry: Retry
+      noErrors: No errors were detected in this run.
+      detector: 'detector { version }'
+      failedChecks: '{ count } checks failed to run for this digest.'
+      columns:
+        id: ID
+        severity: Severity
+        component: Component
+        where: Where
+        pattern: Pattern
+        count: Count
+        seen: Seen
+      clusterColumns:
+        name: Cluster
+        version: K8s Version
+        nodes: Nodes
+    settings:
+      button: Settings
+      title: Chat Settings
+      saving: Saving…
+      saved: Saved
+      saveFailed: 'Failed to save the chat settings: { error }'
+      endpoint: Ollama Endpoint
+      endpointHint: The OpenAI-compatible endpoint questions and digests are sent to. Empty uses the Ollama the operator deploys; the value shows in the banner above once the backend picks it up, which takes about a minute.
+      model: Model
+      modelHint: The model to ask. The endpoint's own model list will show suggestions once it is reachable.
+      modelHintListed: Suggestions are the models the endpoint reports; any other name can be typed too.
 
 typeLabel:
   sr.cattle.io.reviewbundle: Review Bundles
