@@ -255,8 +255,8 @@ sr:
     title: Liz
     subtitle: AI Assistant • In-Cluster Inference (0 Bytes External Egress)
     reset: Reset conversation
-    intro: Ask Liz about your clusters, grounded in the results of a health check run. Answers arrive as a stream from the local Ollama. Sending questions is not wired up yet; below you can see the evidence of the newest run, and in Settings the endpoint it would go to.
-    comingSoon: Answering questions arrives with the chat backend's /ask endpoint.
+    intro: Ask Liz about your clusters, grounded in the results of a health check run. Answers arrive as a stream from the local Ollama. Below you can see the evidence of the newest run, and in Settings the endpoint it goes to.
+    send: Send
     latestRun: '{ date } (Latest)'
     run: 'Run:'
     noRuns: Liz answers from collected data, and none has been collected yet.
@@ -265,6 +265,24 @@ sr:
     input:
       placeholder: Ask Liz a question (100% local)...
       placeholderNoRun: There is no collected data yet...
+    answer:
+      queued: Thinking…
+      empty: '(no answer text)'
+      stage:
+        extracting: Reading this run's logs into its digest…
+        preparing: Picking the evidence for the answer…
+        generating: Asking the local model…
+      error:
+        digest_not_ready: The collection of this run has not finished, so Liz cannot answer from it yet.
+        digest_missing: The run's digest could not be prepared. Ask again; if it keeps failing, the detection needs a look.
+        llm_unreachable: The local inference endpoint cannot be reached, so no answer could be produced. Ask again once it is back.
+        llm_timeout: The model took too long to answer. Ask again, or narrow the question.
+        internal: Liz could not finish this answer.
+        stream_lost: The answer stream was lost, and the answer is gone with the backend's restart. Ask again.
+      cited: 'Evidence for this answer: { count }'
+      citedNone: This answer cites no detected error.
+      omitted: '{ count } more detected errors were left out to make room.'
+      truncated: Some earlier turns were dropped to keep the history within its limits.
     pill:
       local: 100% Local
       inferenceOffline: Local • Inference Offline

@@ -1,9 +1,126 @@
-// The read side of the chat backend API (§5.1 and §5.5 of the chat backend API
-// design). The write side — POST /ask and the answer streams — is not implemented
-// in the backend yet, so v1 of the chat UI only reads: the healthz banner state
-// and the digest of the run an answer would be grounded in.
+// The chat backend API (§5 of the chat backend API design): the read side is the
+// healthz banner state and the digest an answer is grounded in; the write side is
+// POST /ask and the answer streams. Requests stay under the 64 KiB body cap and
+// the 4 KiB question cap of §4, which is the UI's guard too (§5.2).
 
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
+
+// The §5.2 history caps. The backend trims what exceeds them and reports the cut
+// in meta.truncated; mirroring them here keeps the conversation this UI shows
+// equal to the prompt the model sees.
+export const HISTORY_MAX_TURNS = 8;
+export const HISTORY_MAX_BYTES = 16 * 1024;
+
+export type ChatHistoryTurn = { role: 'user' | 'assistant'; content: string };
+
+// A conversation message as the Liz page keeps it. While an answer streams, the
+// assistant message carries its state: the last stage (§5.3), the meta once it
+// has arrived, and an error code or null.
+export type ChatMessage = {
+  role: 'user' | 'assistant';
+  content: string;
+  streaming?: boolean;
+  stage?: string | null;
+  meta?: ChatAnswerMeta | null;
+  error?: string | null;
+};
+
+export type ChatAnswerMeta = {
+  cited: string[];
+  errorsUsed: number;
+  errorsOmitted: number;
+  truncated: boolean;
+  run: string;
+  clusters: string[];
+};
+
+export type ChatAnswerStage = { stage: string };
+export type ChatAnswerDelta = { text: string };
+export type ChatAnswerDone = { finishReason: string };
+export type ChatAnswerError = { code: string; message: string };
+
+// askFailure carries the §5.2 synchronous validation status (400 / 413 / 422) so
+// the page can tell a rejected question from a lost stream. Everything the
+// backend decides after accepting the question — an uncollected run, a digest
+// problem, the endpoint being down — arrives as a stream error event instead.
+export type AskFailure = Error & { status?: number };
+
+export async function postAsk(
+  question: string,
+  run: string,
+  history: ChatHistoryTurn[] = [],
+  clusters?: string[]
+): Promise<string> {
+  const payload: Record<string, unknown> = { question, run };
+
+  if (clusters?.length) {
+    payload.clusters = clusters;
+  }
+  if (history.length) {
+    payload.history = history;
+  }
+
+  const response = await fetch(`${CHAT_BACKEND_URL}ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload)
+  });
+
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+
+    try {
+      const body = await response.json();
+
+      if (body?.error) {
+        message = body.error;
+      }
+    } catch {
+      // Not the JSON the §5.2 errors are, so the status is all there is.
+    }
+    const err: AskFailure = new Error(message);
+
+    err.status = response.status;
+    throw err;
+  }
+
+  const body = await response.json();
+
+  return body.answerId;
+}
+
+// The stream of an accepted answer (§5.3). EventSource reconnects by itself, and
+// the backend replays from the start on a reconnect, so a viewer of the stream
+// must reset what it accumulated when the connection opens again.
+export function openAnswerStream(answerId: string): EventSource {
+  return new EventSource(`${CHAT_BACKEND_URL}answers/${encodeURIComponent(answerId)}/stream`);
+}
+
+// buildChatHistory reads the client conversation back into the §5.2 caps: the
+// newest turns first in time, dropping the oldest that no longer fit. Messages
+// still streaming are not part of the history — their content is not final, and
+// the next completed answer carries it.
+export function buildChatHistory(messages: ChatMessage[]): ChatHistoryTurn[] {
+  const history: ChatHistoryTurn[] = [];
+  let totalBytes = 0;
+
+  for (let i = messages.length - 1; i >= 0 && history.length < HISTORY_MAX_TURNS; i--) {
+    const m = messages[i];
+
+    if (m.role !== 'user' && m.role !== 'assistant') {
+      continue;
+    }
+    const bytes = new TextEncoder().encode(m.content).length;
+
+    if (totalBytes + bytes > HISTORY_MAX_BYTES) {
+      break;
+    }
+    totalBytes += bytes;
+    history.unshift({ role: m.role, content: m.content });
+  }
+
+  return history;
+}
 
 // healthz always answers 200; the UI decides from the body (§5.1). `models` is
 // the model list of the endpoint in use, null while that endpoint is
