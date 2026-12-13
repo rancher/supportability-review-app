@@ -682,12 +682,12 @@ export default {
       }
 
       &.warning {
-        color: var(--warning-text, var(--warning));
+        color: var(--warning);
         border-color: var(--warning);
       }
 
       &.error {
-        color: var(--error-text, var(--error));
+        color: var(--error);
         border-color: var(--error);
       }
     }
@@ -784,7 +784,10 @@ export default {
 
       .liz-msg-error {
         font-size: 13px;
-        color: var(--error-text, var(--error));
+        // The state color itself. --error-text is the contrast text *on* a red
+        // background, which in the light theme is white — fine on the pill's
+        // colored chips, invisible as a message on the page background.
+        color: var(--error);
       }
 
       .liz-cited {
@@ -912,7 +915,7 @@ export default {
     }
 
     .liz-egress-warning {
-      color: var(--warning-text, var(--warning));
+      color: var(--warning);
     }
   }
 }
