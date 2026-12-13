@@ -14,7 +14,12 @@ import {
   loadHealthSettings,
   saveHealthSettings
 } from '../utils/health-settings';
-import { fetchChatHealth } from '../utils/chat';
+import {
+  buildChatHistory,
+  fetchChatHealth,
+  openAnswerStream,
+  postAsk
+} from '../utils/chat';
 
 // The names of the user's date and time format preferences, as on the Engine page
 const DATE_FORMAT = 'date-format';
@@ -40,9 +45,9 @@ function bundleState(bundle) {
 }
 
 // The Liz chat page: the header shows what the backend and the endpoint it uses
-// are doing (§5.1), the settings panel edits the two chat keys (§6.8), and the
-// digest view shows the evidence an answer would be grounded in (§5.5). Sending
-// questions needs the backend's /ask, so the input is here but the send is not.
+// are doing (§5.1), the settings panel edits the two chat keys (§6.8), the
+// digest view shows the evidence an answer is grounded in (§5.5), and the input
+// sends questions (§5.2–5.3): POST /ask, then the answer stream into the bubble.
 export default {
   name: 'LizPage',
 
@@ -72,7 +77,8 @@ export default {
       selectedRunId: null,
       question: '',
       // The conversation. Stateless by design (§5.2): this array is the whole
-      // history, and the close button is what clears it. Empty until /ask lands.
+      // history, and the close button is what clears it. Assistant messages
+      // carry the live state of their stream while it answers (§5.3).
       messages: []
     };
   },
@@ -230,7 +236,21 @@ export default {
 
     questionTooLong() {
       return this.questionBytes > QUESTION_MAX_BYTES;
+    },
+
+    // §5.2: with a run selected, sending is always possible; the server queues
+    // concurrent answers (Ollama answers one at a time). Without one, nothing
+    // can ground an answer (§8.5), and an over-long question is caught here,
+    // not by a 422.
+    canSend() {
+      return !!this.runBundle && !this.questionTooLong && this.question.trim().length > 0;
     }
+  },
+
+  created() {
+    // The open EventSources, deliberately outside the reactive data: the
+    // proxies around them would break the object's own internals (§5.3).
+    this.answerSources = [];
   },
 
   mounted() {
@@ -242,6 +262,7 @@ export default {
   beforeUnmount() {
     clearTimeout(this.healthTimer);
     this.healthTimer = null;
+    this.closeAnswerSources();
   },
 
   methods: {
@@ -317,10 +338,136 @@ export default {
       this.settingsSaveStatus = this.settingsSaveError ? 'error' : 'saved';
     },
 
-    // The conversation is UI-side only (§5.2), so reset is clearing it
+    // The conversation is UI-side only (§5.2), so reset is clearing it — and
+    // stopping the streams that were writing into it
     resetChat() {
+      this.closeAnswerSources();
       this.messages = [];
       this.question = '';
+    },
+
+    async submit() {
+      if (!this.canSend) {
+        return;
+      }
+      const question = this.question.trim();
+      const run = this.runBundle.id;
+      const history = buildChatHistory(this.messages);
+
+      this.question = '';
+      this.messages.push({ role: 'user', content: question });
+      this.messages.push({ role: 'assistant', content: '', streaming: true, stage: null, meta: null, error: null });
+      // The proxy, not the raw push target: the stream handlers below write
+      // through it so the page sees every delta.
+      const msg = this.messages[this.messages.length - 1];
+
+      try {
+        const answerId = await postAsk(question, run, history);
+
+        this.watchAnswer(msg, answerId);
+      } catch (err) {
+        // §5.2: the question was not accepted at all. 400/413/422 only happen
+        // for a broken request; the caps are checked above, so this is a
+        // proxy or backend problem worth showing, not swallowing.
+        console.error('Failed to ask:', err);
+        msg.streaming = false;
+        msg.error = err?.status ? String(err.message) : String(err?.message || err);
+      }
+    },
+
+    // watchAnswer reads the §5.3 stream into the assistant message. The events
+    // are replayed from the start on every (re)connect, so the open handler
+    // resets what this connection accumulated; done and error close the
+    // message, and a done after some deltas, or an error after them, keeps the
+    // partial text (§5.3: an error is not invalidation).
+    watchAnswer(msg, answerId) {
+      const source = openAnswerStream(answerId);
+
+      this.answerSources.push(source);
+
+      const read = (event) => {
+        try {
+          return JSON.parse(event.data);
+        } catch {
+          return null;
+        }
+      };
+      const finish = (apply) => {
+        apply?.();
+        msg.streaming = false;
+        msg.stage = null;
+        source.close();
+        this.answerSources = this.answerSources.filter((s) => s !== source);
+      };
+
+      source.onopen = () => {
+        // Reconnect from the browser: the replay below rebuilds this bubble.
+        if (msg.streaming) {
+          msg.content = '';
+          msg.meta = null;
+          msg.error = null;
+        }
+      };
+      source.addEventListener('stage', (event) => {
+        msg.stage = read(event)?.stage || null;
+      });
+      source.addEventListener('meta', (event) => {
+        msg.meta = read(event) || null;
+      });
+      source.addEventListener('delta', (event) => {
+        const delta = read(event);
+
+        if (delta?.text) {
+          msg.content += delta.text;
+        }
+      });
+      // The done event's finishReason: the UI does not distinguish them yet.
+      source.addEventListener('done', () => {
+        finish(() => {
+          // An answer that streamed nothing said nothing; the bubble needs to
+          // say that too rather than sit at "asking the local model".
+          if (!msg.content) {
+            msg.content = this.t('sr.liz.answer.empty');
+          }
+        });
+      });
+      source.addEventListener('error', (event) => {
+        if (event.data === undefined) {
+          // A transport error. EventSource retries by itself; the only case
+          // to give up on is a stream the backend will not serve again.
+          if (source.readyState === EventSource.CLOSED) {
+            finish(() => {
+              msg.error = 'stream_lost';
+            });
+          }
+          return;
+        }
+        const err = read(event);
+
+        finish(() => {
+          msg.error = err?.code || 'internal';
+        });
+      });
+    },
+
+    closeAnswerSources() {
+      for (const source of this.answerSources) {
+        source.close();
+      }
+      this.answerSources = [];
+    },
+
+    stageLabel(stage) {
+      return this.t(stage ? `sr.liz.answer.stage.${stage}` : 'sr.liz.answer.queued');
+    },
+
+    // Stream error codes are translation keys (§5.3); anything the server put
+    // in the message body (a validation complaint) is shown as it arrived.
+    errorText(error) {
+      if (/^[a-z_]+$/.test(error)) {
+        return this.t(`sr.liz.answer.error.${error}`);
+      }
+      return error;
     }
   },
 
@@ -390,7 +537,32 @@ export default {
           <div class="liz-msg assistant" data-testid="sr-liz-intro">
             {{ t('sr.liz.intro') }}
           </div>
-          <div v-for="(m, i) in messages" :key="i" class="liz-msg" :class="m.role">{{ m.content }}</div>
+          <div v-for="(m, i) in messages" :key="i" class="liz-msg" :class="m.role">
+            <div class="liz-msg-content" :class="{ empty: !m.content }">{{ m.content }}</div>
+            <div v-if="m.streaming" class="liz-msg-stage" data-testid="sr-liz-stage">
+              <i class="icon icon-spinner icon-spin" />
+              {{ stageLabel(m.stage) }}
+            </div>
+            <div v-if="m.error" class="liz-msg-error" data-testid="sr-liz-answer-error">
+              {{ errorText(m.error) }}
+            </div>
+            <!-- §5.3 meta.cited: the digest errors this answer was built on,
+                 expandable against the evidence panel's list (§3b) -->
+            <details v-if="m.meta" class="liz-cited" data-testid="sr-liz-cited">
+              <summary>
+                {{ t(m.meta.cited.length ? 'sr.liz.answer.cited' : 'sr.liz.answer.citedNone', { count: m.meta.cited.length }, true) }}
+              </summary>
+              <ul v-if="m.meta.cited.length">
+                <li v-for="id in m.meta.cited" :key="id"><code>{{ id }}</code></li>
+              </ul>
+              <div v-if="m.meta.errorsOmitted" class="liz-cited-note">
+                {{ t('sr.liz.answer.omitted', { count: m.meta.errorsOmitted }) }}
+              </div>
+              <div v-if="m.meta.truncated" class="liz-cited-note">
+                {{ t('sr.liz.answer.truncated') }}
+              </div>
+            </details>
+          </div>
         </div>
 
         <div v-if="runBundle" class="liz-evidence">
@@ -431,16 +603,18 @@ export default {
             :placeholder="t(runBundle ? 'sr.liz.input.placeholder' : 'sr.liz.input.placeholderNoRun')"
             :disabled="!runBundle"
             :maxlength="$options.QUESTION_MAX_BYTES"
-            data-testid="sr-liz-input" />
+            data-testid="sr-liz-input"
+            @keyup.enter="submit">
           <span class="liz-bytes" :class="{ over: questionTooLong }" data-testid="sr-liz-bytes">
             {{ questionBytes }} / {{ $options.QUESTION_MAX_BYTES }} B
           </span>
           <button
             type="button"
             class="liz-send-btn"
-            :disabled="true"
-            :title="t('sr.liz.comingSoon')"
-            data-testid="sr-liz-send">
+            :disabled="!canSend"
+            :title="t('sr.liz.send')"
+            data-testid="sr-liz-send"
+            @click="submit">
             <i class="icon icon-chevron-right" />
           </button>
         </div>
@@ -574,6 +748,9 @@ export default {
       font-size: 14px;
       line-height: 1.6;
       max-width: 92%;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
 
       &.assistant {
         align-self: flex-start;
@@ -586,6 +763,47 @@ export default {
         border: 1px solid var(--border);
         border-radius: var(--border-radius);
         background-color: var(--input-bg, var(--box-bg));
+      }
+
+      .liz-msg-content {
+        // The answer is streamed text, newlines and all (§5.3 delta).
+        white-space: pre-wrap;
+
+        &.empty {
+          display: none;
+        }
+      }
+
+      .liz-msg-stage {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .liz-msg-error {
+        font-size: 13px;
+        color: var(--error-text, var(--error));
+      }
+
+      .liz-cited {
+        font-size: 12px;
+        color: var(--muted);
+
+        summary {
+          cursor: pointer;
+        }
+
+        ul {
+          margin: 4px 0 0;
+          padding-left: 20px;
+        }
+
+        .liz-cited-note {
+          margin-top: 4px;
+          font-style: italic;
+        }
       }
     }
 
