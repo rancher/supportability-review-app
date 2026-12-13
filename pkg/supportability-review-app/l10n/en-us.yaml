@@ -254,7 +254,7 @@ sr:
   liz:
     title: Liz
     subtitle: AI Assistant • In-Cluster Inference (0 Bytes External Egress)
-    reset: Reset
+    reset: Reset Chat
     resetTooltip: Clear this conversation and start over
     intro: Ask Liz about your clusters, grounded in the results of a health check run. Answers arrive as a stream from the local Ollama. Below you can see the evidence of the newest run, and in Settings the endpoint it goes to.
     send: Send

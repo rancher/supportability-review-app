@@ -684,8 +684,13 @@ export default {
       }
 
       &.warning {
-        color: var(--warning);
-        border-color: var(--warning);
+        // The filled chip the engine page's status controls use: the theme's
+        // warning is a yellow that vanishes on white when read as text, but
+        // it is a fine background for its contrast text (as the HealthEngine
+        // and EOL chips show).
+        color: var(--on-warning-banner, var(--warning-text));
+        background: var(--warning-badge, var(--warning));
+        border-color: var(--warning-badge, var(--warning));
       }
 
       &.error {
@@ -902,7 +907,15 @@ export default {
     }
 
     .liz-egress-warning {
-      color: var(--warning);
+      // The warning as amber text is unreadable on a light page, so this is
+      // the filled chip again (the pill above, the engine page's status
+      // controls): the badge fills, the banner text sits on it.
+      width: fit-content;
+      margin: 10px auto 0;
+      padding: 6px 12px;
+      border-radius: var(--border-radius);
+      color: var(--on-warning-banner, var(--warning-text));
+      background: var(--warning-badge, var(--warning));
     }
   }
 }
