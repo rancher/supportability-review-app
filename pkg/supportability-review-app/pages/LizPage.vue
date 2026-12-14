@@ -14,12 +14,7 @@ import {
   loadHealthSettings,
   saveHealthSettings
 } from '../utils/health-settings';
-import {
-  buildChatHistory,
-  fetchChatHealth,
-  openAnswerStream,
-  postAsk
-} from '../utils/chat';
+import { buildChatHistory, fetchChatHealth, openAnswerStream, postAsk } from '../utils/chat';
 
 // The names of the user's date and time format preferences, as on the Engine page
 const DATE_FORMAT = 'date-format';
@@ -552,10 +547,18 @@ export default {
                  expandable against the evidence panel's list (§3b) -->
             <details v-if="m.meta" class="liz-cited" data-testid="sr-liz-cited">
               <summary>
-                {{ t(m.meta.cited.length ? 'sr.liz.answer.cited' : 'sr.liz.answer.citedNone', { count: m.meta.cited.length }, true) }}
+                {{
+                  t(
+                    m.meta.cited.length ? 'sr.liz.answer.cited' : 'sr.liz.answer.citedNone',
+                    { count: m.meta.cited.length },
+                    true
+                  )
+                }}
               </summary>
               <ul v-if="m.meta.cited.length">
-                <li v-for="id in m.meta.cited" :key="id"><code>{{ id }}</code></li>
+                <li v-for="id in m.meta.cited" :key="id">
+                  <code>{{ id }}</code>
+                </li>
               </ul>
               <div v-if="m.meta.errorsOmitted" class="liz-cited-note">
                 {{ t('sr.liz.answer.omitted', { count: m.meta.errorsOmitted }) }}
@@ -606,7 +609,7 @@ export default {
             :disabled="!runBundle"
             :maxlength="$options.QUESTION_MAX_BYTES"
             data-testid="sr-liz-input"
-            @keyup.enter="submit">
+            @keyup.enter="submit" />
           <span class="liz-bytes" :class="{ over: questionTooLong }" data-testid="sr-liz-bytes">
             {{ questionBytes }} / {{ $options.QUESTION_MAX_BYTES }} B
           </span>
