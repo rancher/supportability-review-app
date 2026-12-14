@@ -14,7 +14,14 @@ import {
   loadHealthSettings,
   saveHealthSettings
 } from '../utils/health-settings';
-import { buildChatHistory, fetchChatHealth, openAnswerStream, postAsk } from '../utils/chat';
+import {
+  answerSources,
+  buildChatHistory,
+  conversation,
+  fetchChatHealth,
+  openAnswerStream,
+  postAsk
+} from '../utils/chat';
 
 // The names of the user's date and time format preferences, as on the Engine page
 const DATE_FORMAT = 'date-format';
@@ -71,10 +78,12 @@ export default {
       // The run questions and this view refer to; null follows the newest completed run
       selectedRunId: null,
       question: '',
-      // The conversation. Stateless by design (§5.2): this array is the whole
-      // history, and the reset button is what clears it. Assistant messages
-      // carry the live state of their stream while it answers (§5.3).
-      messages: []
+      // The conversation. Stateless by design (§5.2): the backend never
+      // keeps one, this array is the whole history — and it is the module's,
+      // not this component's, so a trip to the Engine page and back returns
+      // to the same chat. The reset button clears it in place. Assistant
+      // messages carry the live state of their stream while it answers (§5.3).
+      messages: conversation
     };
   },
 
@@ -242,11 +251,10 @@ export default {
     }
   },
 
-  created() {
-    // The open EventSources, deliberately outside the reactive data: the
-    // proxies around them would break the object's own internals (§5.3).
-    this.answerSources = [];
-  },
+  // The conversation and the open EventSources are module state (utils/chat.ts):
+  // the streams stay outside the reactive data, where the proxies around an
+  // EventSource would break its internals (§5.3), and the page's remounts
+  // find both waiting for them.
 
   mounted() {
     if (!this.schemaMissing) {
@@ -257,7 +265,12 @@ export default {
   beforeUnmount() {
     clearTimeout(this.healthTimer);
     this.healthTimer = null;
-    this.closeAnswerSources();
+    // The open streams are not the page's to close: their handlers write
+    // into the module conversation, so an answer that was still arriving
+    // when the user navigated away finishes on its own and is complete (or
+    // visibly stopped with its error) on their return. Only Reset closes
+    // them early; otherwise every answer ends in a done or an error event,
+    // and the handler closes the stream there.
   },
 
   methods: {
@@ -334,10 +347,12 @@ export default {
     },
 
     // The conversation is UI-side only (§5.2), so reset is clearing it — and
-    // stopping the streams that were writing into it
+    // stopping the streams that were writing into it. Cleared in place: the
+    // array is the module's, and replacing the reference would leave the
+    // old one to keep growing out of sight.
     resetChat() {
       this.closeAnswerSources();
-      this.messages = [];
+      this.messages.splice(0);
       this.question = '';
     },
 
@@ -378,7 +393,7 @@ export default {
     watchAnswer(msg, answerId) {
       const source = openAnswerStream(answerId);
 
-      this.answerSources.push(source);
+      answerSources.push(source);
 
       const read = (event) => {
         try {
@@ -392,7 +407,11 @@ export default {
         msg.streaming = false;
         msg.stage = null;
         source.close();
-        this.answerSources = this.answerSources.filter((s) => s !== source);
+        const i = answerSources.indexOf(source);
+
+        if (i >= 0) {
+          answerSources.splice(i, 1);
+        }
       };
 
       source.onopen = () => {
@@ -446,10 +465,10 @@ export default {
     },
 
     closeAnswerSources() {
-      for (const source of this.answerSources) {
+      for (const source of answerSources) {
         source.close();
       }
-      this.answerSources = [];
+      answerSources.splice(0);
     },
 
     stageLabel(stage) {
