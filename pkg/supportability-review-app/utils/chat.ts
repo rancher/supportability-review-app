@@ -25,6 +25,21 @@ export type ChatMessage = {
   error?: string | null;
 };
 
+// The conversation, and the answer streams writing into it, at module scope.
+// The Liz page is a route: navigating to the Engine page and back unmounts
+// the component, and a data() conversation died with it. This is still only
+// the browser's own copy (§5.2: the backend stays stateless about
+// conversations) — it survives page changes inside the SPA and goes away
+// with a reload or logout, which is the privacy line: nothing is written to
+// storage, nothing leaves the browser except the history of the ask request.
+export const conversation: ChatMessage[] = [];
+
+// Deliberately outside reactive data as it was before (§5.3: proxies around
+// an EventSource break its internals). A stream outlives the page that
+// started it, and its handlers write into the shared conversation, so the
+// page that comes back sees the answer still streaming.
+export const answerSources: EventSource[] = [];
+
 export type ChatAnswerMeta = {
   cited: string[];
   errorsUsed: number;
