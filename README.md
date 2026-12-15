@@ -95,8 +95,8 @@ During the installation process, you can configure the following components (We 
 
 - While a check runs, the **Health & Compliance Engine** page shows its progress;
   the last five runs stay selectable in the `Scan` selector.
-- Click the run's name to view a detailed visual report of your clusters.
-![Review report visualization](./pkg/supportability-review-app/images/readme/review-visual-report.png)
+- The findings of the selected run are listed on the Engine page itself;
+  expand a row for the check, the clusters it affects and the remediation.
 - On the Engine page, `Download Bundle` saves the collected bundle file, which
   Prime customers are asked to attach to a support case; `Export JSON` saves the
   report.

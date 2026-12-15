@@ -118,7 +118,7 @@ export function init($extension, store) {
   });
 
   // Review Bundles is no longer a page of its own: the Health & Compliance
-  // Engine runs the collections, and the runs' details are reached from there.
+  // Engine runs the collections and shows each run's findings on its own page.
 
   // registering the defined pages as side-menu entries
   basicType([
