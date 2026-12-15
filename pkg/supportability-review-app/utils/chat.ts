@@ -19,6 +19,9 @@ export type ChatHistoryTurn = { role: 'user' | 'assistant'; content: string };
 export type ChatMessage = {
   role: 'user' | 'assistant';
   content: string;
+  // The run a question was asked against (§5.2); it is what lets the page keep
+  // showing a run as deleted instead of silently moving to its successor
+  run?: string;
   streaming?: boolean;
   stage?: string | null;
   meta?: ChatAnswerMeta | null;
