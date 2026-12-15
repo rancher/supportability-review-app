@@ -77,6 +77,11 @@ export default {
   },
 
   data() {
+    // A link from another page can name the run to show (the Liz page does);
+    // it is picked up here, before the first report loads, so no newer run is
+    // fetched and thrown away on the way in.
+    const { run } = this.$route.query || {};
+
     return {
       schemaMissing: false,
       starting: false,
@@ -96,8 +101,10 @@ export default {
       // When the schedule was last saved, to read the status often for a while after it
       scheduleSavedAt: 0,
       isPrime: true,
-      // The run picked in the Scan selector, or named by `?run=`; null follows the newest completed run
-      selectedBundleId: null,
+      // The run picked in the Scan selector, or named by `?run=`; null follows
+      // the newest completed run, and an id that matches no completed run falls
+      // back to it through `reportBundle`
+      selectedBundleId: typeof run === 'string' && run ? run : null,
       // The analyzer report of `reportBundleId`
       report: null,
       reportBundleId: null,
@@ -134,14 +141,12 @@ export default {
         .catch((err) => console.error('Failed to read the Rancher version:', err))
     ]);
 
-    // A link from another page can name the run to show, `?run=<bundle id>`
-    // (the Liz page does): pick it in the Scan selector the way picking it
-    // there would. A run that is not among the completed ones — deleted, or
-    // still collecting — just leaves the newest.
-    const { run } = this.$route.query || {};
-
-    if (run && this.completedBundles.some((b) => b.id === run)) {
-      this.selectedScan = run;
+    // Linked to the newest run means following the newest, the way picking it
+    // in the selector would; the id is the same view either way, so nothing
+    // reloads. An unknown id already falls back to the newest through
+    // `reportBundle`.
+    if (this.selectedBundleId && this.selectedBundleId === this.latestCompleted?.id) {
+      this.selectedBundleId = null;
     }
   },
 
@@ -240,6 +245,19 @@ export default {
       },
       set(id) {
         this.selectedBundleId = id === this.latestCompleted?.id ? null : id;
+
+        // Keep the URL telling what is shown, so a reload or a shared link
+        // opens this same view — the `?run=` read on mount above. Following
+        // the newest needs no parameter.
+        const query = { ...this.$route.query };
+
+        if (this.selectedBundleId) {
+          query.run = this.selectedBundleId;
+        } else {
+          delete query.run;
+        }
+
+        this.$router.replace({ name: this.$route.name, params: this.$route.params, query }).catch(() => {});
       }
     },
 
@@ -430,6 +448,11 @@ export default {
     },
 
     async loadReport(id) {
+      // Whether this request is still the one the view is on: a newer selection
+      // (the selector moved, or the run this was linked from is gone) owns the
+      // view now, and a response arriving after it must not overwrite theirs.
+      const current = () => this.reportBundle?.id === id;
+
       this.loadingReport = true;
       this.reportError = null;
 
@@ -440,14 +463,30 @@ export default {
           throw new Error(`HTTP error! Status: ${response.status}`);
         }
 
-        this.report = await response.json();
+        const report = await response.json();
+
+        if (!current()) {
+          return;
+        }
+
+        this.report = report;
         this.reportBundleId = id;
         this.expanded = {};
       } catch (err) {
+        if (!current()) {
+          return;
+        }
+
         console.error('Failed to load the health check report:', err);
+        // The table shows the selected run's report or nothing; keeping the
+        // previous run's under the new one's name is worse than an empty state.
+        this.report = null;
+        this.reportBundleId = null;
         this.reportError = err.message || String(err);
       } finally {
-        this.loadingReport = false;
+        if (current()) {
+          this.loadingReport = false;
+        }
       }
     },
 
