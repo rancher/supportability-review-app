@@ -3,20 +3,20 @@ entries:
   supportability-review-app:
   - annotations:
       catalog.cattle.io/certified: rancher
-      catalog.cattle.io/display-name: Supportability Review
+      catalog.cattle.io/display-name: Support Assistant
       catalog.cattle.io/kube-version: '>= 1.16.0-0'
       catalog.cattle.io/namespace: cattle-ui-plugin-system
       catalog.cattle.io/os: linux
       catalog.cattle.io/permits-os: linux, windows
-      catalog.cattle.io/rancher-version: '>= 2.10.0'
+      catalog.cattle.io/rancher-version: '>= 2.12.0'
       catalog.cattle.io/scope: management
       catalog.cattle.io/ui-component: plugins
       catalog.cattle.io/ui-extensions-version: '>= 3.0.0 < 4.0.0'
     apiVersion: v2
     appVersion: 3.0.6
-    created: "2026-10-20T06:58:42.969859966Z"
-    description: Collects and analyses cluster data for supportability assessment
-    digest: 4c8617877d1da7d05d4c3f8fa36eadbc0144426ba70ee9391e4bdbe48ea19db9
+    created: "2026-12-15T02:12:27.927204547Z"
+    description: Provides tools to help keep Kubernetes clusters running reliably
+    digest: f5efc390edef787fe384dfaed112e9a9e1ba1c3c1b5cd0aa99e9a6fff8a573f0
     icon: https://raw.githubusercontent.com/rancher/supportability-review-app/main/pkg/supportability-review-app/icon.png
     name: supportability-review-app
     type: application
@@ -287,4 +287,4 @@ entries:
     urls:
     - assets/supportability-review-app/supportability-review-app-1.0.0.tgz
     version: 1.0.0
-generated: "2026-10-20T06:58:42.969411923Z"
+generated: "2026-12-15T02:12:27.926849938Z"
