@@ -1,7 +1,7 @@
 {
   "name": "supportability-review-app",
   "description": "Provides tools to help keep Kubernetes clusters running reliably",
-  "version": "3.0.6",
+  "version": "4.0.0-rc.3",
   "private": false,
   "rancher": {
     "annotations": {
