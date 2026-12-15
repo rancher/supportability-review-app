@@ -274,6 +274,13 @@ export default {
   },
 
   methods: {
+    // The run's name: the Engine page with this run picked in its Scan
+    // selector (`?run=` is read by that page), rather than the bundle's own
+    // detail page.
+    runRoute(bundle) {
+      return { ...this.engineRoute, query: { run: bundle.id } };
+    },
+
     async refreshHealth() {
       try {
         this.health = await fetchChatHealth();
@@ -600,7 +607,12 @@ export default {
               :searchable="false"
               :compact="true"
               data-testid="sr-liz-run" />
-            <router-link :to="runBundle.detailLocation">{{ runBundle.metadata.name }}</router-link>
+            <router-link
+              :to="runRoute(runBundle)"
+              :title="t('sr.liz.runEngineTooltip')"
+              data-testid="sr-liz-run-engine">
+              {{ runBundle.metadata.name }}
+            </router-link>
           </div>
           <LizDigestPanel :run="runBundle.id" :cluster-names="clusterNames" :date-format="dateTimeFormat" />
         </div>

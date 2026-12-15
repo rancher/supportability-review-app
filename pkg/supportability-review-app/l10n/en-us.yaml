@@ -260,6 +260,7 @@ sr:
     send: Send
     latestRun: '{ date } (Latest)'
     run: 'Run:'
+    runEngineTooltip: Show this run in the Health & Compliance Engine
     noRuns: Liz answers from collected data, and none has been collected yet.
     noRunsCollecting: Liz answers from collected data, which is being collected right now. Ask once a run completes.
     noRunsCollect: Collect data with the Health & Compliance Engine
