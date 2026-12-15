@@ -2,8 +2,8 @@ name: Build and Release Extension Charts
 
 on:
   workflow_dispatch:
-  release:  
-    types: [released]
+  release:
+    types: [released, prereleased]
 
 defaults:
   run:
