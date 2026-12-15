@@ -96,7 +96,7 @@ export default {
       // When the schedule was last saved, to read the status often for a while after it
       scheduleSavedAt: 0,
       isPrime: true,
-      // The run picked in the Scan selector; null follows the newest completed run
+      // The run picked in the Scan selector, or named by `?run=`; null follows the newest completed run
       selectedBundleId: null,
       // The analyzer report of `reportBundleId`
       report: null,
@@ -133,6 +133,16 @@ export default {
         })
         .catch((err) => console.error('Failed to read the Rancher version:', err))
     ]);
+
+    // A link from another page can name the run to show, `?run=<bundle id>`
+    // (the Liz page does): pick it in the Scan selector the way picking it
+    // there would. A run that is not among the completed ones — deleted, or
+    // still collecting — just leaves the newest.
+    const { run } = this.$route.query || {};
+
+    if (run && this.completedBundles.some((b) => b.id === run)) {
+      this.selectedScan = run;
+    }
   },
 
   computed: {
