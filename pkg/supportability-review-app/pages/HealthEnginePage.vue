@@ -731,15 +731,11 @@ export default {
         <span v-if="latestState === 'pending'">{{ t('sr.healthEngine.pending') }}</span>
         <span v-else>{{ t('sr.healthEngine.running') }}</span>
         <span v-if="runningMessage" class="running-message">{{ runningMessage }}</span>
-        <router-link :to="latestBundle.detailLocation" class="bundle-link">
-          {{ latestBundle.metadata.name }}
-        </router-link>
+        <span class="bundle-name">{{ latestBundle.metadata.name }}</span>
       </Banner>
       <Banner v-else-if="latestFailed" color="error" data-testid="sr-health-engine-failed">
         {{ t('sr.healthEngine.failed', { message: latestBundle.status.display.message || '' }, true) }}
-        <router-link :to="latestBundle.detailLocation" class="bundle-link">
-          {{ latestBundle.metadata.name }}
-        </router-link>
+        <span class="bundle-name">{{ latestBundle.metadata.name }}</span>
       </Banner>
       <HealthRunProgress v-if="showProgress" :bundle="latestBundle" :date-format="dateTimeFormat" />
 
@@ -766,7 +762,7 @@ export default {
           <strong data-testid="sr-health-engine-clusters">{{ clustersSummary }}</strong>
           <template v-if="reportBundle">
             <span class="separator">|</span>
-            <router-link :to="reportBundle.detailLocation">{{ reportBundle.metadata.name }}</router-link>
+            <strong>{{ reportBundle.metadata.name }}</strong>
           </template>
         </div>
         <div v-if="report" class="filter-group">
@@ -884,7 +880,7 @@ export default {
     }
   }
 
-  .bundle-link {
+  .bundle-name {
     margin-left: 6px;
     font-weight: bold;
   }
