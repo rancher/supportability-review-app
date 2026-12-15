@@ -106,26 +106,30 @@ export function init($extension, store) {
     route: createRoute(SR_APP_PAGES.LOG_DOWNLOADS, {})
   });
 
-  // the Liz chat page, listed below Log Downloads. It shows the chat backend's
-  // healthz state and the digest evidence of a run; sending questions needs the
-  // backend's /ask, which comes in the next step.
-  virtualType({
-    labelKey: 'sr.menuLabels.liz',
-    label: 'Liz (100% Local)',
-    name: SR_APP_PAGES.LIZ,
-    weight: 6.5,
-    route: createRoute(SR_APP_PAGES.LIZ, {})
-  });
+  // TODO(Liz): temporarily hidden from the menu (2026-12) while the feature is
+  // unfinished, for the team trial build. The route itself still exists in
+  // routing/sr-routing.js, so the page stays reachable by direct URL. To
+  // restore: uncomment this block and the SR_APP_PAGES.LIZ entry in basicType
+  // below.
+  // virtualType({
+  //   labelKey: 'sr.menuLabels.liz',
+  //   label: 'Liz (100% Local)',
+  //   name: SR_APP_PAGES.LIZ,
+  //   weight: 6.5,
+  //   route: createRoute(SR_APP_PAGES.LIZ, {})
+  // });
 
   // Review Bundles is no longer a page of its own: the Health & Compliance
   // Engine runs the collections and shows each run's findings on its own page.
 
   // registering the defined pages as side-menu entries
+  // TODO(Liz): SR_APP_PAGES.LIZ commented out together with its virtualType
+  // above; uncomment both to restore the menu entry.
   basicType([
     SR_APP_PAGES.DASHBOARD,
     SR_APP_PAGES.CLUSTER_SUMMARY,
     SR_APP_PAGES.HEALTH_ENGINE,
-    SR_APP_PAGES.LOG_DOWNLOADS,
-    SR_APP_PAGES.LIZ
+    SR_APP_PAGES.LOG_DOWNLOADS
+    // SR_APP_PAGES.LIZ
   ]);
 }
