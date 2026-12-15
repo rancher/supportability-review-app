@@ -261,12 +261,16 @@ sr:
     latestRun: '{ date } (Latest)'
     run: 'Run:'
     runEngineTooltip: Show this run in the Health & Compliance Engine
+    deleted: Deleted
+    deletedRun: '{ date } (Deleted)'
+    runDeleted: The collected data of { name } has been deleted, so it cannot ground a new answer. The answers above are about this run; pick another run to keep asking.
     noRuns: Liz answers from collected data, and none has been collected yet.
     noRunsCollecting: Liz answers from collected data, which is being collected right now. Ask once a run completes.
     noRunsCollect: Collect data with the Health & Compliance Engine
     input:
       placeholder: Ask Liz a question (100% local)...
       placeholderNoRun: There is no collected data yet...
+      placeholderDeleted: This run's data has been deleted — pick another run...
     answer:
       queued: Thinking…
       empty: '(no answer text)'

@@ -37,6 +37,13 @@ const HEALTH_REFRESH_MS = 30 * 1000;
 // message instead of a §4 422 (§4 of the API design)
 const QUESTION_MAX_BYTES = 4096;
 
+// What every completed run this browser has seen looked like (name, date), kept
+// at module scope like the conversation so a trip to the Engine page does not
+// lose it. When a run the chat refers to is deleted, this is what lets the page
+// still name and date it as deleted instead of quietly showing the next run.
+const knownRuns = new Map();
+const KNOWN_RUNS_MAX = 100;
+
 function createdAt(bundle) {
   return Date.parse(bundle.metadata?.creationTimestamp) || 0;
 }
@@ -77,6 +84,10 @@ export default {
       pendingSettings: null,
       // The run questions and this view refer to; null follows the newest completed run
       selectedRunId: null,
+      // Set when the selector is moved past the run the conversation was
+      // asking, which stops that run from being kept in view as deleted; the
+      // next question pins the view to its run again
+      movedFromChatRun: false,
       question: '',
       // The conversation. Stateless by design (§5.2): the backend never
       // keeps one, this array is the whole history — and it is the module's,
@@ -124,9 +135,47 @@ export default {
     },
 
     // §8.5: without a completed run there is nothing to ground an answer in, so
-    // the input is disabled with an explanation; with one, the newest is the default
+    // the input is disabled with an explanation; with one, the newest is the
+    // default. A run the conversation asked is never quietly replaced by a
+    // newer one once it is gone: it stays in view, marked deleted, so answers
+    // about it are not read as answers about its successor.
     runBundle() {
-      return this.completedBundles.find((b) => b.id === this.selectedRunId) || this.completedBundles[0] || null;
+      const live = (id) => this.completedBundles.find((b) => b.id === id) || null;
+
+      if (this.selectedRunId) {
+        return live(this.selectedRunId) || this.deletedRun(this.selectedRunId) || this.completedBundles[0] || null;
+      }
+
+      const asked = this.lastChatRun;
+
+      if (asked && !this.movedFromChatRun && !live(asked)) {
+        const gone = this.deletedRun(asked);
+
+        if (gone) {
+          return gone;
+        }
+      }
+
+      return this.completedBundles[0] || null;
+    },
+
+    // The run of the newest question; the conversation outlives the run it refers to
+    lastChatRun() {
+      for (let i = this.messages.length - 1; i >= 0; i--) {
+        const m = this.messages[i];
+
+        if (m.role === 'user' && m.run) {
+          return m.run;
+        }
+      }
+
+      return null;
+    },
+
+    // The run in view has no bundle in the store anymore: its name is plain
+    // text, there is no digest to show, and no new question can ground on it
+    isDeletedRun() {
+      return !!this.runBundle && !this.completedBundles.some((b) => b.id === this.runBundle.id);
     },
 
     hasRuns() {
@@ -153,8 +202,7 @@ export default {
 
     runOptions() {
       const format = this.dateTimeFormat;
-
-      return this.completedBundles.map((b, i) => ({
+      const options = this.completedBundles.map((b, i) => ({
         label:
           i === 0
             ? this.t(
@@ -165,6 +213,23 @@ export default {
             : day(b.status?.timestamp || b.metadata?.creationTimestamp).format(format),
         value: b.id
       }));
+
+      // The deleted run in view stays in the list, so the selector keeps
+      // showing what the conversation is about rather than jumping elsewhere
+      if (this.isDeletedRun) {
+        options.push({
+          label: this.t(
+            'sr.liz.deletedRun',
+            {
+              date: day(this.runBundle.status?.timestamp || this.runBundle.metadata?.creationTimestamp).format(format)
+            },
+            true
+          ),
+          value: this.runBundle.id
+        });
+      }
+
+      return options;
     },
 
     selectedRun: {
@@ -173,6 +238,10 @@ export default {
       },
       set(id) {
         this.selectedRunId = id === this.completedBundles[0]?.id ? null : id;
+
+        // The user moved on from the conversation's run; a deleted one no
+        // longer holds the view
+        this.movedFromChatRun = true;
       }
     },
 
@@ -247,7 +316,30 @@ export default {
     // can ground an answer (§8.5), and an over-long question is caught here,
     // not by a 422.
     canSend() {
-      return !!this.runBundle && !this.questionTooLong && this.question.trim().length > 0;
+      return !!this.runBundle && !this.isDeletedRun && !this.questionTooLong && this.question.trim().length > 0;
+    }
+  },
+
+  watch: {
+    // Keep what every run this page sees completed looked like, so one that
+    // later disappears can still be named and dated as deleted
+    completedBundles: {
+      handler(bundles) {
+        for (const b of bundles) {
+          if (!knownRuns.has(b.id)) {
+            knownRuns.set(b.id, {
+              name: b.metadata?.name,
+              ts: b.status?.timestamp || b.metadata?.creationTimestamp
+            });
+          }
+        }
+
+        // A long-lived SPA session must not grow this forever
+        while (knownRuns.size > KNOWN_RUNS_MAX) {
+          knownRuns.delete(knownRuns.keys().next().value);
+        }
+      },
+      immediate: true
     }
   },
 
@@ -279,6 +371,15 @@ export default {
     // detail page.
     runRoute(bundle) {
       return { ...this.engineRoute, query: { run: bundle.id } };
+    },
+
+    // The shape of `runBundle` for a run whose bundle is gone: just enough of
+    // what it was to display it as deleted, or null if this browser never saw
+    // it (then there is nothing to show as deleted and the view falls through)
+    deletedRun(id) {
+      const seen = knownRuns.get(id);
+
+      return seen ? { id, metadata: { name: seen.name, creationTimestamp: seen.ts } } : null;
     },
 
     async refreshHealth() {
@@ -372,7 +473,11 @@ export default {
       const history = buildChatHistory(this.messages);
 
       this.question = '';
-      this.messages.push({ role: 'user', content: question });
+      // The run rides along with the question: if its data is deleted while the
+      // chat lives on, the view keeps showing that run as deleted (§8.5's
+      // newest-run default would otherwise silently move the ground to another)
+      this.messages.push({ role: 'user', content: question, run });
+      this.movedFromChatRun = false;
       this.messages.push({ role: 'assistant', content: '', streaming: true, stage: null, meta: null, error: null });
       // The proxy, not the raw push target: the stream handlers below write
       // through it so the page sees every delta.
@@ -607,14 +712,19 @@ export default {
               :searchable="false"
               :compact="true"
               data-testid="sr-liz-run" />
+            <span v-if="isDeletedRun" data-testid="sr-liz-run-deleted">{{ t('sr.liz.deleted') }}</span>
             <router-link
+              v-else
               :to="runRoute(runBundle)"
               :title="t('sr.liz.runEngineTooltip')"
               data-testid="sr-liz-run-engine">
               {{ runBundle.metadata.name }}
             </router-link>
           </div>
-          <LizDigestPanel :run="runBundle.id" :cluster-names="clusterNames" :date-format="dateTimeFormat" />
+          <Banner v-if="isDeletedRun" color="info" data-testid="sr-liz-run-deleted-note">
+            {{ t('sr.liz.runDeleted', { name: runBundle.metadata.name }) }}
+          </Banner>
+          <LizDigestPanel v-else :run="runBundle.id" :cluster-names="clusterNames" :date-format="dateTimeFormat" />
         </div>
       </div>
 
@@ -631,13 +741,21 @@ export default {
           </router-link>
         </div>
 
-        <div class="liz-input-box" :class="{ disabled: !runBundle }">
+        <div class="liz-input-box" :class="{ disabled: !runBundle || isDeletedRun }">
           <input
             v-model="question"
             type="text"
             class="liz-input"
-            :placeholder="t(runBundle ? 'sr.liz.input.placeholder' : 'sr.liz.input.placeholderNoRun')"
-            :disabled="!runBundle"
+            :placeholder="
+              t(
+                isDeletedRun
+                  ? 'sr.liz.input.placeholderDeleted'
+                  : runBundle
+                    ? 'sr.liz.input.placeholder'
+                    : 'sr.liz.input.placeholderNoRun'
+              )
+            "
+            :disabled="!runBundle || isDeletedRun"
             :maxlength="$options.QUESTION_MAX_BYTES"
             data-testid="sr-liz-input"
             @keyup.enter="submit" />
