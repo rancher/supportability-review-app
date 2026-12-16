@@ -17,7 +17,7 @@ sr:
     title: Chart Version not found.
     message: Unable to determine the latest stable version of the Supportability Review chart. Please make sure the Helm repository
   menuLabels:
-    dashboard: Dashboard
+    dashboard: Overview Dashboard
     downloadBundle: Download Bundle
     downloadReport: Download Report
     viewReport: View Report
@@ -75,6 +75,121 @@ sr:
     completed: 'Downloaded { filename }'
     failed: 'Failed: { error }'
     cancelled: Cancelled, no bundle downloaded
+  dashboard:
+    title: Overview
+    subtitle: 'Rancher Manager {version} • {clusters} clusters • {nodes} nodes'
+    lastScan: 'Last scan { when }'
+    lastScanNever: No health check has been run yet
+    scanning: A health check is running now
+    runningBanner: The results below are from the last completed run. This page will show the new ones when the current run finishes.
+    reportFailed: 'Failed to load the health check results: { error }'
+    refresh: Refresh
+    runCheck: Run Health Check
+    design: Design
+    designs:
+      c1: C1 · Risk + Prime Fix
+      c2: C2 · CVE Exposure
+      c3: C3 · Coverage Gaps
+      c4: C4 · Two Paths
+    hints:
+      c1: Top 5 risks. Each shows what happens if ignored and how Prime fixes it.
+      c2: 'Leads with security: the CVE findings of your latest health check.'
+      c3: Worst problem per risk type, with the Prime coverage for it.
+      c4: 'One hero problem with two paths: fix it yourself, or move to Prime with Liz.'
+    upsell:
+      title: "You're on Rancher Community."
+      sub: Community ships x.y.0 releases only. Prime adds every maintenance release, 24/7 SLA support and hardened images. Same open source code, switched in place.
+      moveLiz: Move to Prime with Liz
+      allBenefits: All Prime benefits
+    withPrime: 'With Rancher Prime:'
+    ifNotFixed: 'If not fixed:'
+    fixLiz: Ask Liz
+    viewFinding: View finding
+    register: Register
+    attention:
+      title: Needs Your Attention
+      hintRanked: Top 5 · ranked by impact and urgency
+      hintUrgent: Top 5 · most urgent first
+      byType: Needs Your Attention — by problem type
+      byTypeHint: Worst problem per risk type
+      hero: 'Fix this first · {category}'
+      thenThese: 'Then these {count}'
+      thenTheseHint: Ranked by impact and urgency
+      issueCount: '{count, plural, =1 {1 issue} other {# issues · showing the worst}}'
+      otherFindings: '{count} other findings'
+      seeMore: See more
+      showLess: Show less
+      otherFindingsTitle: Other findings
+      lowerImpact: Lower impact or later deadlines
+      noRunText: No health check has run yet, so no findings are known. Click Run Health Check to collect and analyze data from the clusters.
+      allClear: Nothing needs attention right now.
+      moreInEngine: More findings in the Health & Compliance Engine
+    cve:
+      title: Known vulnerabilities in what you run
+      today: Today, from the latest health check
+      prime: How Rancher Prime addresses these
+      primeLegend: Backported security fixes in maintenance releases (x.y.z), priority CVE handling and hardened SUSE Application Collection images.
+      none: No Security findings in the latest scan.
+      noRun: A completed health check run fills in this strip.
+      count: Security findings from your latest scan
+      matched: Matched locally against the analyzer report. Nothing leaves your cluster.
+    env:
+      title: Environment
+      link: Cluster summary
+      clusters: clusters
+      nodesReady: nodes ready
+      checksPassing: checks passing
+      supported: on supported versions
+    deadlines:
+      title: Upcoming deadlines
+      empty: No dated deadlines are known.
+    primeAdds:
+      title: What Rancher Prime adds
+      l1: Every maintenance release (x.y.z), not just x.y.0
+      l2: Security fixes backported to the version you run
+      l3: 24/7 SLA-backed SUSE support
+      l4: Hardened, signed images (SUSE Application Collection)
+    categories:
+      security: Security
+      availability: Outage risk
+      stability: Performance
+      lifecycle: Support & lifecycle
+      compliance: Compliance & audit
+      capacity: Capacity
+    coverage:
+      security: Maintenance releases with backported fixes and priority CVE handling
+      availability: 24/7 SLA-backed SUSE support
+      stability: P1 cases triaged by SUSE engineers
+      lifecycle: An 18-month enterprise lifecycle and LTS options
+      compliance: FIPS 140-3, CIS and STIG guidance, signed SBOMs
+      capacity: SUSE support for capacity incidents
+    severity:
+      critical: Critical
+      warning: Warning
+      info: Info
+    when:
+      now: Now
+      overdue: Overdue
+      ongoing: Ongoing
+      inDays: 'in {days} days'
+      dayLeft: day left
+      daysLeft: '{days} days left'
+    items:
+      certExpires: '{cert} expires in {days} days'
+      certExpired: '{cert} expired {days} days ago'
+      certExpiresDetail: The cluster API stops answering for kubectl and Rancher once the certificate expires.
+      k8sEol: 'Kubernetes {version} is End of Life on {cluster}'
+      k8sEolDetail: The version gets no security patches. Every new Kubernetes CVE stays open until the cluster runs a supported version.
+      k8sEolSoon: 'Kubernetes {version} reaches End of Life in {days} days on {cluster}'
+      k8sEolSoonDetail: Plan the upgrade before the date; after it the version gets no security fixes.
+      k8sUnsupported: 'Kubernetes {version} is not supported by your Rancher ({range})'
+      k8sUnsupportedDetail: Upgrade the cluster into the supported range for your Rancher version.
+      notRegistered: Rancher is not registered with SUSE
+      notRegisteredDetail: Registration activates entitlement checks and links support cases to your account.
+      clusterNotReady: 'Cluster {cluster} is {state}'
+      clusterNotReadyDetail: Rancher cannot manage workloads on the cluster while it is not active.
+      nodePressure: '{count, plural, =1 {1 node} other {# nodes}} of {cluster} report {condition}'
+      nodePressureDetail: Pods can be evicted and the nodes may drop out of the cluster while the pressure lasts.
   clusterSummary:
     title: Manager & Cluster Summary
     refresh: Refresh
