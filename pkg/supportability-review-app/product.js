@@ -71,7 +71,10 @@ export function init($extension, store) {
 
   // dashboard menu entry in SR App
   virtualType({
-    label: store.getters['i18n/t']('sr.menuLabels.dashboard'),
+    // labelKey is translated when the menu renders; label is the fallback if the
+    // extension's translations aren't loaded yet (otherwise the name is shown)
+    labelKey: 'sr.menuLabels.dashboard',
+    label: 'Overview Dashboard',
     name: SR_APP_PAGES.DASHBOARD,
     weight: 10,
     route: rootRoute()

@@ -105,6 +105,20 @@ export default {
       return;
     }
 
+    // A question handed over by an "Ask Liz" link on the Overview page: the
+    // input is prefilled, and the parameter is dropped from the URL so a
+    // reload does not refill what the user has already edited away
+    const ask = this.$route.query.ask;
+
+    if (typeof ask === 'string' && ask.trim()) {
+      this.question = ask.trim();
+
+      const query = { ...this.$route.query };
+
+      delete query.ask;
+      this.$router.replace({ name: this.$route.name, params: this.$route.params, query }).catch(() => {});
+    }
+
     await Promise.all([
       this.$store.dispatch('management/findAll', { type: SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE }),
       this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER }).catch(() => []),
