@@ -62,12 +62,6 @@ export default {
       type: Array,
       default: () => []
     },
-    // Non-Prime installations can only collect from the local cluster; the schedule
-    // can still be changed
-    isPrime: {
-      type: Boolean,
-      default: true
-    },
     // null, 'saving', 'saved' or 'error'
     saveStatus: {
       type: String,
@@ -108,7 +102,7 @@ export default {
 
   computed: {
     isValid() {
-      return !this.isPrime || this.collectAll || this.collectClusters.length > 0;
+      return this.collectAll || this.collectClusters.length > 0;
     },
 
     // A change waiting for SAVE_DELAY_MS is shown as saving as well
@@ -206,12 +200,12 @@ export default {
       this.scheduleSave();
     },
 
-    // The cluster selection is saved only when it is valid and the installation is
-    // Prime; the last valid one stays in use
+    // The cluster selection is saved only when it is valid; the last valid one
+    // stays in use
     changes() {
       const out = {};
 
-      if (this.dirty.collectClusters && this.isPrime && this.isValid) {
+      if (this.dirty.collectClusters && this.isValid) {
         out.collectClusters = this.collectAll ? [] : [...this.collectClusters];
       }
       for (const key of [...SCHEDULE_KEYS, ...ADVANCED_KEYS]) {
@@ -260,11 +254,7 @@ export default {
 
     <div class="field">
       <h4>{{ t('sr.healthEngine.settings.clusters') }}</h4>
-      <Checkbox
-        v-model:value="collectAll"
-        class="mb-10"
-        :disabled="!isPrime"
-        :label="t('sr.healthEngine.settings.allClusters')" />
+      <Checkbox v-model:value="collectAll" class="mb-10" :label="t('sr.healthEngine.settings.allClusters')" />
       <LabeledSelect
         v-if="!collectAll"
         v-model:value="collectClusters"
@@ -272,14 +262,10 @@ export default {
         :taggable="false"
         :searchable="true"
         :options="clusterOptions"
-        :disabled="!isPrime"
         :label="t('sr.menuLabels.collectClusters')"
         :placeholder="t('sr.menuLabels.collectClustersPlaceholder')" />
       <div class="hint">{{ t('sr.healthEngine.settings.clustersHint') }}</div>
-      <Banner v-if="!isPrime" color="info">
-        <div v-clean-html="t('sr.menuLabels.forCommunityUser0', {}, true)" />
-      </Banner>
-      <Banner v-else-if="!isValid" color="error">
+      <Banner v-if="!isValid" color="error">
         {{ t('sr.healthEngine.settings.clustersRequired') }}
       </Banner>
     </div>

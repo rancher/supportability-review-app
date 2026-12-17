@@ -27,7 +27,6 @@ sr:
     healthEngine: Health & Compliance Engine
     logDownloads: Log Downloads
     liz: Liz (100% Local)
-    forCommunityUser0: Prime customers can collect the data bundle for their entire Rancher environment. Non-prime users can only collect the data bundle for their local cluster.
     enablePrivileged: Collect data from SELinux enabled node
     enableDataObfuscation: Enable Data Obfuscation
     collectClusters: Clusters to Collect From
