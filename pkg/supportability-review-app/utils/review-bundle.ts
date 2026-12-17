@@ -52,27 +52,25 @@ export async function getJson(url: string): Promise<any> {
   return response.json();
 }
 
-// Non-Prime installations can only collect from the local cluster.
+// Whether the Rancher behind this UI is Rancher Prime.
 export async function isRancherPrime(): Promise<boolean> {
   return (await getJson('/rancherversion')).RancherPrime !== 'false';
 }
 
-// Starts a full collection and analysis of `collectClusters` (every cluster when empty;
-// local only on non-Prime installations), with the advanced options of `settings` (the
-// Engine defaults when a key is missing). The operator collects in the fleet mode: each
-// cluster collects itself, so no Rancher token is created.
+// Starts a full collection and analysis of `collectClusters` (every cluster when empty),
+// with the advanced options of `settings` (the Engine defaults when a key is missing).
+// The operator collects in the fleet mode: each cluster collects itself, so no Rancher
+// token is created.
 export async function createHealthCheckBundle(
   store: any,
   collectClusters: string[] = [],
   settings: Partial<HealthSettings> = {}
 ): Promise<any> {
-  const prime = await isRancherPrime();
-
   const spec: Record<string, any> = {
     collectionMode: COLLECTION_MODE_FLEET,
     // Empty: the analyzer reports every collected cluster, not only local
     analyzeClusters: [],
-    collectClusters: prime ? collectClusters : ['local'],
+    collectClusters,
     sonobuoyNamespace: settings.sonobuoyNamespace || DEFAULT_SONOBUOY_NAMESPACE,
     httpProxy: settings.httpProxy || '',
     httpsProxy: settings.httpsProxy || '',

@@ -15,8 +15,7 @@ import {
   HEALTH_CHECK_KEEP,
   bundleDataUrl,
   bundleFileUrl,
-  createHealthCheckBundle,
-  isRancherPrime
+  createHealthCheckBundle
 } from '../utils/review-bundle';
 import {
   DEFAULT_HEALTH_SETTINGS,
@@ -100,7 +99,6 @@ export default {
       statusTimer: null,
       // When the schedule was last saved, to read the status often for a while after it
       scheduleSavedAt: 0,
-      isPrime: true,
       // The run picked in the Scan selector, or named by `?run=`; null follows
       // the newest completed run, and an id that matches no completed run falls
       // back to it through `reportBundle`
@@ -133,12 +131,7 @@ export default {
           console.error('Failed to load the health check settings:', err);
           this.settingsError = err?.message || String(err);
         }),
-      this.refreshStatus(),
-      isRancherPrime()
-        .then((prime) => {
-          this.isPrime = prime;
-        })
-        .catch((err) => console.error('Failed to read the Rancher version:', err))
+      this.refreshStatus()
     ]);
 
     // Linked to the newest run means following the newest, the way picking it
@@ -283,9 +276,6 @@ export default {
     },
 
     clustersSummary() {
-      if (!this.isPrime) {
-        return this.clusterName('local');
-      }
       if (!this.settings.collectClusters.length) {
         return this.t('sr.healthEngine.settings.allClustersShort');
       }
@@ -495,7 +485,7 @@ export default {
 
       try {
         // Every cluster selected in the settings has been removed since
-        if (this.isPrime && this.settings.collectClusters.length && !this.selectedClusters.length) {
+        if (this.settings.collectClusters.length && !this.selectedClusters.length) {
           throw new Error(this.t('sr.healthEngine.settings.noClusters'));
         }
 
@@ -707,7 +697,6 @@ export default {
         v-if="showSettings"
         :value="settings"
         :cluster-options="clusterOptions"
-        :is-prime="isPrime"
         :save-status="settingsSaveStatus"
         :save-error="settingsSaveError"
         @change="saveSettings"
