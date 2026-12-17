@@ -1,6 +1,9 @@
 <script>
 import day from 'dayjs';
+import { marked } from 'marked';
+import DOMPurify from 'dompurify';
 import { MANAGEMENT } from '@shell/config/types';
+import { stringFor } from '@shell/plugins/i18n';
 import { filterOnlyKubernetesClusters } from '@shell/utils/cluster';
 import { getVersionInfo } from '@shell/utils/version';
 import { Banner } from '@components/Banner';
@@ -22,7 +25,7 @@ const WHY_RANCHER_URL = 'https://www.rancher.com/why-rancher';
 // so only the design switcher stayed; the chosen one outlives a trip to
 // another page, module-scope like the Liz conversation.
 const DESIGNS = [1, 2, 3, 4];
-const DEFAULT_DESIGN = 2;
+const DEFAULT_DESIGN = 1;
 
 let savedDesign = DEFAULT_DESIGN;
 let savedMoreOpen = false;
@@ -224,6 +227,26 @@ export default {
       return topItems(this.items);
     },
 
+    // C1 lists the top five critical items: the engine's Error (High)
+    // findings and everything else that reaches critical. What falls off the
+    // top five goes to Other findings, together with the Error (Medium) rows.
+    c1Top() {
+      return topItems(this.items.filter((i) => i.severity === 'critical'));
+    },
+
+    c1Rest() {
+      const shown = new Set(this.c1Top.map((i) => i.id));
+
+      return this.items.filter(
+        (i) => (!shown.has(i.id) && i.severity === 'critical') || i.findingSeverity === 'errorMedium'
+      );
+    },
+
+    // What the shared See more section lists; C1 keeps its own, shorter list
+    shownRest() {
+      return this.design === 1 ? this.c1Rest : this.rest;
+    },
+
     rest() {
       return restItems(this.items, this.top);
     },
@@ -363,6 +386,15 @@ export default {
   },
 
   methods: {
+    // Overrides the global t(): it HTML-escapes the result by default, which
+    // would show ' and & in these labels as &#39; and &amp; — the bindings
+    // are text nodes that Vue already escapes, so translating raw is the
+    // right side of the double escape. Nothing else injects translations as
+    // HTML; the remediation markdown is sanitized separately.
+    t(key, args) {
+      return stringFor(this.$store, key, args || {}, true);
+    },
+
     // Reads the EOM/EOL dates and the support matrix, and the certificate
     // expiry events; the Engine's runs and the clusters stay current through
     // the watches findAll started
@@ -476,8 +508,26 @@ export default {
       return item.detail || (item.detailKey ? this.t(item.detailKey, item.detailParams || item.params) : '');
     },
 
+    // The report's remediation texts are written in markdown; render them and
+    // sanitize what comes back, since the text rode in on a cluster's report.
+    // The generated items' l10n details stay plain text.
+    itemDetailHtml(item) {
+      const text = this.itemDetail(item);
+
+      return text ? DOMPurify.sanitize(marked.parse(text)) : '';
+    },
+
     categoryLabel(item) {
       return this.t(`sr.dashboard.categories.${item.category}`);
+    },
+
+    // What a row names as its problem type: an engine finding shows the
+    // Category the report itself carries, the way the Engine page does. The
+    // mockup's six groups stay for the generated items and for findings the
+    // analyzer left uncategorized. `category` and the grouping logic are
+    // untouched: C3's tiles and the coverage texts keep using them.
+    categoryText(item) {
+      return (item.fromReport && item.findingCategory) || this.categoryLabel(item);
     },
 
     severityLabel(item) {
@@ -593,16 +643,22 @@ export default {
          the mockup's, kept on purpose -->
     <div v-if="isPrime !== true" class="dv-upsell" data-testid="sr-overview-upsell">
       <div class="dv-upsell-icon">
-        <i class="icon icon-gem" />
+        <!-- icon-gem is not in the runtime icon font, so the diamond is
+             inline: a cut gem in the Prime green the tile colors itself with -->
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 3h12l4 6-10 13L2 9Z" />
+          <path d="M11 3 8 9l4 13 4-13-3-6" />
+          <path d="M2 9h20" />
+        </svg>
       </div>
       <div>
         <div class="dv-upsell-title">{{ t('sr.dashboard.upsell.title') }}</div>
         <div class="dv-upsell-sub">{{ t('sr.dashboard.upsell.sub') }}</div>
       </div>
       <div class="dv-upsell-actions">
-        <button type="button" class="btn dv-btn dv-btn-prime" data-testid="sr-overview-move-prime">
+        <router-link :to="lizLocation()" class="btn dv-btn dv-btn-prime" data-testid="sr-overview-move-prime">
           {{ t('sr.dashboard.upsell.moveLiz') }}
-        </button>
+        </router-link>
         <a
           :href="primeLink()"
           target="_blank"
@@ -624,28 +680,38 @@ export default {
 
     <!-- ============ C1 · Risk + Prime Fix ============ -->
     <template v-if="design === 1">
-      <div class="dv-card">
+      <div class="dv-card c1-list">
         <div class="dv-card-head">
           <h3>{{ t('sr.dashboard.attention.title') }}</h3>
           <span class="dv-small">{{ t('sr.dashboard.attention.hintRanked') }}</span>
         </div>
-        <div v-for="(item, i) in top" :key="item.id" class="v1-row" :class="item.severity">
+        <div v-for="(item, i) in c1Top" :key="item.id" class="v1-row" :class="item.severity">
           <div class="v1-rank">{{ i + 1 }}</div>
           <div class="v1-body">
             <div class="v1-meta">
               <span class="ov-pill" :class="item.severity">{{ severityLabel(item) }}</span>
-              <span class="ov-cat">{{ categoryLabel(item) }}</span>
+              <span class="ov-cat">{{ categoryText(item) }}</span>
               <code v-for="w in item.where" :key="w">{{ w }}</code>
             </div>
             <div class="v1-title">{{ itemTitle(item) }}</div>
             <div v-if="itemDetail(item)" class="dv-warn" :class="item.severity">
-              <strong>{{ t('sr.dashboard.ifNotFixed') }}</strong>
-              {{ itemDetail(item) }}
+              <strong>
+                <svg class="dv-warn-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
+                </svg>
+                {{ t('sr.dashboard.remediation') }}
+              </strong>
+              <!-- The markdown of a report remediation, run through DOMPurify -->
+              <!-- eslint-disable-next-line vue/no-v-html -->
+              <span v-if="item.fromReport" class="dv-md" v-html="itemDetailHtml(item)" />
+              <template v-else>{{ itemDetail(item) }}</template>
             </div>
+            <!-- With Rancher Prime line, kept for the next round of tuning
             <div class="dv-prime">
               <strong>{{ t('sr.dashboard.withPrime') }}</strong>
               {{ coverageLabel(item) }}
             </div>
+            -->
           </div>
           <div class="v1-side">
             <span class="ov-when" :class="item.severity">{{ whenLabel(item) }}</span>
@@ -662,7 +728,7 @@ export default {
             </div>
           </div>
         </div>
-        <div v-if="!top.length" class="ov-empty">
+        <div v-if="!c1Top.length" class="ov-empty">
           <template v-if="!report">{{ t('sr.dashboard.attention.noRunText') }}</template>
           <template v-else>{{ t('sr.dashboard.attention.allClear') }}</template>
         </div>
@@ -712,9 +778,9 @@ export default {
           <div class="c2-cta">
             <div class="c2-cta-big">{{ barSegments.total }}</div>
             <div class="c2-cta-label">{{ t('sr.dashboard.cve.count') }}</div>
-            <button type="button" class="btn dv-btn dv-btn-prime" style="justify-content: center">
+            <router-link :to="lizLocation()" class="btn dv-btn dv-btn-prime" style="justify-content: center">
               {{ t('sr.dashboard.upsell.moveLiz') }}
-            </button>
+            </router-link>
             <a
               :href="primeLink()"
               target="_blank"
@@ -734,7 +800,7 @@ export default {
       </div>
       <div class="v2-grid" data-testid="sr-overview-attention">
         <div v-for="(item, i) in urgent" :key="item.id" class="v2-card" :class="item.severity">
-          <div class="v2-order">{{ i + 1 }} · {{ categoryLabel(item) }}</div>
+          <div class="v2-order">{{ i + 1 }} · {{ categoryText(item) }}</div>
           <div class="v2-count">
             <span class="v2-num" :class="{ word: countdown(item).word }">{{ countdown(item).value }}</span>
             <span class="v2-unit">{{ countdown(item).unit }}</span>
@@ -775,7 +841,7 @@ export default {
       <div class="v3-grid" data-testid="sr-overview-attention">
         <div v-for="tile in byCategory" :key="tile.category" class="v3-tile" :class="tile.item.severity">
           <div class="v3-head">
-            <div class="v3-cat">{{ categoryLabel(tile.item) }}</div>
+            <div class="v3-cat">{{ categoryText(tile.item) }}</div>
             <div class="v3-count">
               {{ t('sr.dashboard.attention.issueCount', { count: tile.count }) }}
             </div>
@@ -823,7 +889,7 @@ export default {
       <div v-if="hero" class="v4-hero" :class="hero.severity" data-testid="sr-overview-hero">
         <div class="v4-main">
           <div class="v4-eyebrow">
-            {{ t('sr.dashboard.attention.hero', { category: categoryLabel(hero) }) }}
+            {{ t('sr.dashboard.attention.hero', { category: categoryText(hero) }) }}
           </div>
           <div class="v4-title">{{ itemTitle(hero) }}</div>
           <div class="v4-meta">
@@ -862,9 +928,9 @@ export default {
             <router-link v-if="hero.fromReport" :to="engineLocation(hero)" class="btn role-secondary dv-btn">
               {{ t('sr.dashboard.viewFinding') }}
             </router-link>
-            <button type="button" class="btn dv-btn dv-btn-prime">
+            <router-link :to="lizLocation()" class="btn dv-btn dv-btn-prime">
               {{ t('sr.dashboard.upsell.moveLiz') }}
-            </button>
+            </router-link>
           </div>
         </div>
         <div class="v4-clock" :class="hero.severity">
@@ -885,7 +951,7 @@ export default {
             <div class="v1-title">{{ itemTitle(item) }}</div>
             <div class="v1-meta">
               <span class="ov-pill" :class="item.severity">{{ severityLabel(item) }}</span>
-              <span class="ov-cat">{{ categoryLabel(item) }}</span>
+              <span class="ov-cat">{{ categoryText(item) }}</span>
               <code v-for="w in item.where" :key="w">{{ w }}</code>
             </div>
           </div>
@@ -912,7 +978,7 @@ export default {
       <span class="dv-line"></span>
       <button type="button" class="dv-more-btn" data-testid="sr-overview-see-more" @click="toggleMore">
         {{ moreOpen ? t('sr.dashboard.attention.showLess') : t('sr.dashboard.attention.seeMore') }}
-        <span class="dv-more-count">{{ t('sr.dashboard.attention.otherFindings', { count: rest.length }) }}</span>
+        <span class="dv-more-count">{{ t('sr.dashboard.attention.otherFindings', { count: shownRest.length }) }}</span>
         <i :class="moreOpen ? 'icon icon-chevron-up' : 'icon icon-chevron-down'" />
       </button>
       <span class="dv-line"></span>
@@ -924,13 +990,13 @@ export default {
           <h3>{{ t('sr.dashboard.attention.otherFindingsTitle') }}</h3>
           <span class="dv-small">{{ t('sr.dashboard.attention.lowerImpact') }}</span>
         </div>
-        <div v-for="item in rest" :key="item.id" class="dv-more-row" :class="item.severity">
+        <div v-for="item in shownRest" :key="item.id" class="dv-more-row" :class="item.severity">
           <span class="dv-dot" :class="item.severity"></span>
           <div class="dv-more-body">
             <div class="dv-more-title">{{ itemTitle(item) }}</div>
             <div class="dv-more-meta">
               <code v-for="w in item.where" :key="w">{{ w }}</code>
-              <span>· {{ categoryLabel(item) }} · {{ whenLabel(item) }}</span>
+              <span>· {{ categoryText(item) }} · {{ whenLabel(item) }}</span>
             </div>
           </div>
           <div class="dv-more-actions">
@@ -945,7 +1011,7 @@ export default {
             </router-link>
           </div>
         </div>
-        <div v-if="!rest.length && !top.length && !report" class="ov-empty">
+        <div v-if="!shownRest.length && !top.length && !report" class="ov-empty">
           {{ t('sr.dashboard.attention.noRunText') }}
         </div>
         <div v-if="report" class="dv-more-link">
@@ -993,8 +1059,9 @@ export default {
           </div>
         </div>
 
-        <!-- What Prime adds (static; the details live on the Rancher site) -->
-        <div class="dv-card">
+        <!-- What Prime adds (static; the details live on the Rancher site),
+             on Community builds only, like the upsell banner -->
+        <div v-if="isPrime !== true" class="dv-card">
           <div class="dv-mini-head">
             <span>{{ t('sr.dashboard.primeAdds.title') }}</span>
             <a :href="primeLink()" target="_blank" rel="noopener noreferrer nofollow" class="ov-link">
@@ -1225,8 +1292,10 @@ export default {
     font-weight: 700;
     white-space: nowrap;
 
+    // On the card background like the deadline dates: the critical red
+    // itself, not the white meant for solid fills
     &.critical {
-      color: var(--ov-crit-text);
+      color: var(--ov-crit);
     }
 
     &.warning {
@@ -1234,7 +1303,7 @@ export default {
     }
 
     &.info {
-      color: var(--ov-info-text);
+      color: var(--ov-info);
     }
   }
 
@@ -1248,6 +1317,16 @@ export default {
 
     strong {
       font-weight: 700;
+    }
+
+    .dv-warn-icon {
+      display: inline-block;
+      width: 13px;
+      height: 13px;
+      margin-right: 5px;
+      vertical-align: -2px;
+      // Same colour as the label it leads
+      fill: currentColor;
     }
 
     &.critical {
@@ -1264,6 +1343,42 @@ export default {
       strong {
         color: var(--ov-warn-text);
       }
+    }
+  }
+
+  // Rendered markdown of a report remediation; the first paragraph flows on
+  // the label's own line, the rest take their own
+  .dv-md {
+    :deep(p) {
+      margin: 0;
+      display: inline;
+
+      &:not(:first-child) {
+        display: block;
+        margin-top: 4px;
+      }
+    }
+
+    :deep(ul),
+    :deep(ol) {
+      margin: 0 0 4px;
+      padding-left: 20px;
+    }
+
+    :deep(pre) {
+      margin: 0 0 4px;
+      padding: 6px 8px;
+      border-radius: 4px;
+      overflow-x: auto;
+      border: 1px solid var(--ov-line);
+    }
+
+    :deep(h1),
+    :deep(h2),
+    :deep(h3),
+    :deep(h4) {
+      font-size: 13px;
+      margin: 6px 0 2px;
     }
   }
 
@@ -1325,6 +1440,28 @@ export default {
     padding: 24px 8px;
     text-align: center;
     color: var(--muted);
+  }
+
+  // C1's rows carry white text, which the soft red is too light for in the
+  // light theme; use the solid critical red instead
+  .c1-list .ov-pill.critical {
+    background: var(--ov-crit);
+  }
+
+  // A little air between the Remediation label and the text beside it
+  .c1-list .dv-warn strong {
+    margin-right: 6px;
+  }
+
+  // C1's remediation block shares the row's background; only the label is
+  // red, so nothing competes with the critical pill
+  .c1-list .dv-warn.critical {
+    background: transparent;
+    color: inherit;
+
+    strong {
+      color: var(--ov-crit);
+    }
   }
 
   // ---- C1 / C4 rows ----
@@ -2027,8 +2164,10 @@ export default {
         font-weight: 700;
         color: var(--muted);
 
+        // A critical date sits on the card background, so it takes the
+        // critical red itself: --ov-crit-text is white, for solid fills only
         &.critical {
-          color: var(--ov-crit-text);
+          color: var(--ov-crit);
         }
 
         &.warning {

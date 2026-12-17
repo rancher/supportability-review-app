@@ -84,10 +84,10 @@ sr:
     runningBanner: The results below are from the last completed run. This page will show the new ones when the current run finishes.
     reportFailed: 'Failed to load the health check results: { error }'
     refresh: Refresh
-    runCheck: Run Health Check
+    runCheck: Run Check Now
     design: Design
     designs:
-      c1: C1 · Risk + Prime Fix
+      c1: C1 · Risk
       c2: C2 · CVE Exposure
       c3: C3 · Coverage Gaps
       c4: C4 · Two Paths
@@ -103,6 +103,7 @@ sr:
       allBenefits: All Prime benefits
     withPrime: 'With Rancher Prime:'
     ifNotFixed: 'If not fixed:'
+    remediation: 'Remediation:'
     fixLiz: Ask Liz
     viewFinding: View finding
     register: Register
@@ -121,7 +122,7 @@ sr:
       showLess: Show less
       otherFindingsTitle: Other findings
       lowerImpact: Lower impact or later deadlines
-      noRunText: No health check has run yet, so no findings are known. Click Run Health Check to collect and analyze data from the clusters.
+      noRunText: No health check has run yet, so no findings are known. Click Run Check Now to collect and analyze data from the clusters.
       allClear: Nothing needs attention right now.
       moreInEngine: More findings in the Health & Compliance Engine
     cve:
@@ -309,13 +310,13 @@ sr:
       noClusters: None of the clusters selected in Settings exist any more. Select clusters in Settings.
     collapseAll: Collapse All
     filter:
-      errorHigh: 'Error (High) ({ count })'
+      errorHigh: 'Critical ({ count })'
       errorMedium: 'Error (Medium) ({ count })'
       errorLow: 'Error (Low) ({ count })'
       warning: 'Warnings ({ count })'
       passed: 'Passed ({ count })'
     severity:
-      errorHigh: Error (High)
+      errorHigh: Critical
       errorMedium: Error (Medium)
       errorLow: Error (Low)
       warning: Warning
