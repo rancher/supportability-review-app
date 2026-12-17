@@ -88,7 +88,7 @@ sr:
     design: Design
     designs:
       c1: C1 · Risk
-      c2: C2 · CVE Exposure
+      c2: C2 · Security Exposure
       c3: C3 · Coverage Gaps
       c4: C4 · Two Paths
     hints:
@@ -128,12 +128,72 @@ sr:
     cve:
       title: Known vulnerabilities in what you run
       today: Today, from the latest health check
-      prime: How Rancher Prime addresses these
-      primeLegend: Backported security fixes in maintenance releases (x.y.z), priority CVE handling and hardened SUSE Application Collection images.
+      rancher: Rancher Manager
+      cluster: Clusters
       none: No Security findings in the latest scan.
       noRun: A completed health check run fills in this strip.
-      count: Security findings from your latest scan
+      count: CVEs closed by moving to Prime
       matched: Matched locally against the analyzer report. Nothing leaves your cluster.
+    benefits:
+      title: What Rancher Prime adds to your environment
+      notInCommunity: Not in Community
+      footnote: Same open source code as Community. Moving to Prime is an in-place switch.
+      planLiz: Plan my move to Prime with Liz
+      groups:
+        support: Support
+        security: Security
+        compliance: Compliance
+        lifecycle: Lifecycle
+        operations: Operations
+      items:
+        sla:
+          title: 24/7 SLA-backed SUSE support
+          desc: Enterprise support with response-time SLAs, instead of community forums and Slack.
+        cncf:
+          title: Certified support for any CNCF distribution
+          desc: EKS, AKS, GKE, RKE2 and K3s, plus built-in UI extensions, Elemental and Kubewarden.
+        assistant:
+          title: Connected Prime in Support Assistant
+          desc: 'Opt-in connection to SUSE Support Center: pre-triaged cases, automatic log bundle sync and cloud AI root cause (with your consent).'
+        maint:
+          title: Maintenance releases (x.y.z)
+          desc: Rancher Community ships only x.y.0 releases. Prime gets every maintenance release with bug and security fixes.
+        patch:
+          title: Patch without upgrading
+          desc: Security fixes are backported to the version you run, so a CVE doesn't force a minor upgrade.
+        cve:
+          title: Priority CVE fixes and daily image scans
+          desc: Critical and high CVEs are patched on a priority basis. Every shipped image is scanned daily and listed on the CVE portal.
+        appCollection:
+          title: SUSE Application Collection
+          desc: Minimal, hardened application images with signatures, SBOMs and SLSA Level 3 provenance. The Core collection is included with Prime.
+        registry:
+          title: Trusted Prime registry
+          desc: Deploy Rancher and RKE2 from SUSE's trusted registry, with signed artifacts.
+        certifiedStack:
+          title: Certified, audit-ready stack
+          desc: RKE2 hardened images are built from source on SLE BCI with FIPS 140-3 crypto, CIS-ready defaults and DISA STIG guidance.
+        provenance:
+          title: Audit-ready provenance
+          desc: Signed artifacts and SBOMs, so you can prove what you run.
+        enterpriseLifecycle:
+          title: Longer enterprise lifecycle
+          desc: 18-month enterprise lifecycle with proactive support. LTS options of up to 5 years are available with SUSE Rancher Suite.
+        inPlaceMove:
+          title: In-place move, no lock-in
+          desc: 'Same open source code as Community: you switch the Helm chart, not the platform. SUSE Readiness Services can help.'
+        liz:
+          title: Liz and the AI agent crew
+          desc: Context-aware agents for Kubernetes and VMs. Nothing runs until you approve, and the crew connects to your tools via MCP.
+        virtualClusters:
+          title: Virtual clusters
+          desc: Multi-tenant virtual clusters, including hosted control planes for Kubernetes as a Service.
+        idp:
+          title: Multiple identity providers and SCIM
+          desc: Use more than one IdP. SCIM provisioning is Prime-only from Rancher v2.14.1.
+        earlyAccess:
+          title: Early access and roadmap input
+          desc: Early access to new features and direct access to the product teams.
     env:
       title: Environment
       link: Cluster summary

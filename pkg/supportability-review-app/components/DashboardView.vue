@@ -19,8 +19,6 @@ import { buildOverviewItems, CATEGORY_ORDER, restItems, sortByUrgency, topItems 
 const DATE_FORMAT = 'date-format';
 const TIME_FORMAT = 'time-format';
 
-const WHY_RANCHER_URL = 'https://www.rancher.com/why-rancher';
-
 // The mockup's four community designs. Edition is not a thing in the product,
 // so only the design switcher stayed; the chosen one outlives a trip to
 // another page, module-scope like the Liz conversation.
@@ -29,6 +27,50 @@ const DEFAULT_DESIGN = 1;
 
 let savedDesign = DEFAULT_DESIGN;
 let savedMoreOpen = false;
+
+// The mockup's dvBenefits for the All Prime benefits popup. The "Relevant to
+// you" lines stay out: they name the mockup's invented environment. The texts
+// live in the l10n file under sr.dashboard.benefits.items
+const PRIME_BENEFITS = [
+  { group: 'support', key: 'sla' },
+  { group: 'support', key: 'cncf' },
+  { group: 'support', key: 'assistant' },
+  { group: 'security', key: 'maint' },
+  { group: 'security', key: 'patch' },
+  { group: 'security', key: 'cve' },
+  { group: 'security', key: 'appCollection' },
+  { group: 'security', key: 'registry' },
+  { group: 'compliance', key: 'certifiedStack' },
+  { group: 'compliance', key: 'provenance' },
+  { group: 'lifecycle', key: 'enterpriseLifecycle' },
+  { group: 'lifecycle', key: 'inPlaceMove' },
+  { group: 'operations', key: 'liz' },
+  { group: 'operations', key: 'virtualClusters' },
+  { group: 'operations', key: 'idp' },
+  { group: 'operations', key: 'earlyAccess' }
+];
+
+// The mockup's per-benefit Font Awesome icons, drawn inline: the runtime icon
+// font has none of them. 24x24 markup stroked with currentColor, like the
+// diamond; one entry per key of the list above
+const BENEFIT_ICONS = {
+  sla: '<path d="M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5a9 9 0 0 1 18 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
+  cncf: '<path d="M3 13h7v7H3zM14 13h7v7h-7zM8.5 3h7v7h-7z"/>',
+  assistant: '<path d="M13 2 3 14h7l-1 8 10-12h-7z"/>',
+  maint: '<path d="M6 3v12"/><path d="M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  patch: '<g transform="rotate(45 12 12)"><path d="M5 9h14a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6"/><path d="M10 12h.01M12 12h.01M14 12h.01"/></g>',
+  cve: '<path d="M12 5a7 7 0 0 1 7 7v2a7 7 0 0 1-14 0v-2a7 7 0 0 1 7-7"/><path d="M3 14h3m12 0h3M6 18l2-1.5m10 1.5-2-1.5"/><path d="M4 4 20 20"/>',
+  appCollection: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
+  registry: '<path d="M22 8.5V20a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8.5"/><path d="m2 8 10-5 10 5"/><path d="M7 21v-8h10v8"/><path d="M7 16.5h10"/>',
+  certifiedStack: '<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/>',
+  provenance: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6"/><path d="M14 2v6h5"/><path d="M8 17c1-2.2 2 1.2 3.4-1s1.6 1 3-1"/>',
+  enterpriseLifecycle: '<path d="M8 2v4m8-4v4"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
+  inPlaceMove: '<path d="m8 3-4 4 4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
+  liz: '<path d="M4 20 14 10m-2-2 4 4"/><path d="M17 3v4m-2-2h4"/>',
+  virtualClusters: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M12 8v3M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/>',
+  idp: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M5.5 15.5c1.2-1.6 3.8-1.6 5 0"/><path d="M14 9h4m-4 3h4m-4 3h2"/>',
+  earlyAccess: '<path d="M10 2v7.5L4.6 18.6A2 2 0 0 0 6.3 21h11.4a2 2 0 0 0 1.7-2.4L14 9.5V2"/><path d="M8.5 2h7"/><path d="M7 15h10"/>'
+};
 
 // The latest completed run is followed, the way the Engine page does it
 function bundleState(bundle) {
@@ -56,6 +98,8 @@ export default {
     return {
       design: savedDesign,
       moreOpen: savedMoreOpen,
+      // The All Prime benefits popup
+      benefitsOpen: false,
       nodesError: false,
       registrationReadable: null,
       // null while /rancherversion is being read; the Prime upsell banner is
@@ -248,23 +292,15 @@ export default {
     },
 
     rest() {
-      return restItems(this.items, this.top);
+      // C2's attention keeps only the Security rows, so what it does not show
+      // has to come through here
+      return restItems(this.items, this.design === 2 ? this.urgent : this.top);
     },
 
     // C2 leads with the analyzer's Security rows: those are the CVE findings
     // of the latest run
     securityItems() {
       return this.items.filter((i) => i.category === 'security' && i.fromReport);
-    },
-
-    securityCounts() {
-      const out = { critical: 0, warning: 0, info: 0 };
-
-      for (const i of this.securityItems) {
-        out[i.severity]++;
-      }
-
-      return out;
     },
 
     // C3's tiles: the worst item per category that has one, in mockup order
@@ -328,9 +364,10 @@ export default {
       return this.top.slice(1);
     },
 
-    // C2 orders its cards by time to impact
+    // C2's attention is its subject: the Security rows of the strip, by time
+    // to impact; everything else goes to Other findings
     urgent() {
-      return sortByUrgency(this.top);
+      return topItems(sortByUrgency(this.securityItems));
     },
 
     checksPassing() {
@@ -345,18 +382,38 @@ export default {
       return this.env.supported === null ? '—' : this.env.supported;
     },
 
+    // The strip splits its findings by the analyzer control: red for the
+    // Rancher checks, yellow for the checks against the clusters themselves;
+    // rows under no known control are left out of the bar
     barSegments() {
-      const counts = this.securityCounts;
-      const total = counts.critical + counts.warning + counts.info;
+      const rancher = this.securityItems.filter((i) => i.control === 'rancher').length;
+      const cluster = this.securityItems.filter((i) => i.control === 'cluster').length;
 
       return {
-        total,
+        total: rancher + cluster,
+        rancher,
         parts: [
-          { key: 'critical', count: counts.critical },
-          { key: 'warning', count: counts.warning },
-          { key: 'info', count: counts.info }
+          { key: 'rancher', count: rancher },
+          { key: 'cluster', count: cluster }
         ].filter((p) => p.count > 0)
       };
+    },
+
+    // The popup's list, grouped in the order the constant lists it
+    benefitGroups() {
+      const groups = [];
+
+      for (const b of PRIME_BENEFITS) {
+        const last = groups[groups.length - 1];
+
+        if (!last || last.group !== b.group) {
+          groups.push({ group: b.group, items: [b.key] });
+        } else {
+          last.items.push(b.key);
+        }
+      }
+
+      return groups;
     }
   },
 
@@ -580,8 +637,8 @@ export default {
       return this.t(`sr.dashboard.coverage.${item.category}`);
     },
 
-    primeLink() {
-      return WHY_RANCHER_URL;
+    benefitIcon(key) {
+      return BENEFIT_ICONS[key] || '';
     }
   }
 };
@@ -639,9 +696,10 @@ export default {
       <span class="dv-switcher-hint">{{ t(`sr.dashboard.hints.c${design}`) }}</span>
     </div>
 
-    <!-- Upsell banner, Rancher Community only; the button that goes nowhere is
-         the mockup's, kept on purpose -->
-    <div v-if="isPrime !== true" class="dv-upsell" data-testid="sr-overview-upsell">
+    <!-- Upsell banner, Rancher Community only, and C1 only: the other
+         designs carry their own upsell (C2's CTA); the button that goes
+         nowhere is the mockup's, kept on purpose -->
+    <div v-if="design === 1 && isPrime !== true" class="dv-upsell" data-testid="sr-overview-upsell">
       <div class="dv-upsell-icon">
         <!-- icon-gem is not in the runtime icon font, so the diamond is
              inline: a cut gem in the Prime green the tile colors itself with -->
@@ -659,15 +717,13 @@ export default {
         <router-link :to="lizLocation()" class="btn dv-btn dv-btn-prime" data-testid="sr-overview-move-prime">
           {{ t('sr.dashboard.upsell.moveLiz') }}
         </router-link>
-        <a
-          :href="primeLink()"
-          target="_blank"
-          rel="noopener noreferrer nofollow"
+        <button
+          type="button"
           class="btn role-secondary dv-btn"
-          data-testid="sr-overview-all-benefits">
+          data-testid="sr-overview-all-benefits"
+          @click="benefitsOpen = true">
           {{ t('sr.dashboard.upsell.allBenefits') }}
-          <i class="icon icon-external-link" />
-        </a>
+        </button>
       </div>
     </div>
 
@@ -735,10 +791,10 @@ export default {
       </div>
     </template>
 
-    <!-- ============ C2 · CVE Exposure ============ -->
+    <!-- ============ C2 · Security Exposure ============ -->
     <template v-else-if="design === 2">
       <div class="dv-card c2-strip" data-testid="sr-overview-cve-strip">
-        <div class="c2-grid">
+        <div class="c2-grid" :class="{ 'one-col': isPrime === true }">
           <div>
             <div class="c2-title">{{ t('sr.dashboard.cve.title') }}</div>
             <div class="c2-row">
@@ -757,39 +813,27 @@ export default {
               <div class="c2-legend">
                 <span v-for="part in barSegments.parts" :key="part.key">
                   <i class="seg" :class="part.key"></i>
-                  {{ t(`sr.dashboard.severity.${part.key}`) }} ({{ part.count }})
+                  {{ t(`sr.dashboard.cve.${part.key}`) }} ({{ part.count }})
                 </span>
                 <span v-if="!barSegments.total">
                   {{ report ? t('sr.dashboard.cve.none') : t('sr.dashboard.cve.noRun') }}
                 </span>
               </div>
             </div>
-            <div class="c2-row">
-              <div class="c2-row-head">
-                <span>{{ t('sr.dashboard.cve.prime') }}</span>
-              </div>
-              <div class="c2-bar">
-                <span class="seg prime" style="flex: 1"></span>
-              </div>
-              <div class="c2-legend">{{ t('sr.dashboard.cve.primeLegend') }}</div>
-            </div>
             <div class="c2-note">{{ t('sr.dashboard.cve.matched') }}</div>
           </div>
-          <div class="c2-cta">
-            <div class="c2-cta-big">{{ barSegments.total }}</div>
+          <!-- The whole CTA is an upsell: Community only. Its number is the
+               Rancher half of the bar: the CVEs Prime's maintenance track
+               closes under the checks one runs against Rancher itself -->
+          <div v-if="isPrime !== true" class="c2-cta">
+            <div class="c2-cta-big">{{ barSegments.rancher }}</div>
             <div class="c2-cta-label">{{ t('sr.dashboard.cve.count') }}</div>
             <router-link :to="lizLocation()" class="btn dv-btn dv-btn-prime" style="justify-content: center">
               {{ t('sr.dashboard.upsell.moveLiz') }}
             </router-link>
-            <a
-              :href="primeLink()"
-              target="_blank"
-              rel="noopener noreferrer nofollow"
-              class="btn role-secondary dv-btn"
-              style="justify-content: center">
+            <button type="button" class="btn role-secondary dv-btn" style="justify-content: center" @click="benefitsOpen = true">
               {{ t('sr.dashboard.upsell.allBenefits') }}
-              <i class="icon icon-external-link" />
-            </a>
+            </button>
           </div>
         </div>
       </div>
@@ -810,8 +854,16 @@ export default {
             <code v-for="w in item.where" :key="w">{{ w }}</code>
           </div>
           <div v-if="itemDetail(item)" class="dv-warn" :class="item.severity">
-            <strong>{{ t('sr.dashboard.ifNotFixed') }}</strong>
-            {{ itemDetail(item) }}
+            <strong>
+              <svg class="dv-warn-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
+              </svg>
+              {{ t('sr.dashboard.remediation') }}
+            </strong>
+            <!-- The markdown of a report remediation, run through DOMPurify -->
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <span v-if="item.fromReport" class="dv-md" v-html="itemDetailHtml(item)" />
+            <template v-else>{{ itemDetail(item) }}</template>
           </div>
           <div class="v2-actions">
             <router-link v-if="item.lizPrompt" :to="lizLocation(item)" class="btn btn-sm dv-btn-primary dv-liz">
@@ -1064,10 +1116,10 @@ export default {
         <div v-if="isPrime !== true" class="dv-card">
           <div class="dv-mini-head">
             <span>{{ t('sr.dashboard.primeAdds.title') }}</span>
-            <a :href="primeLink()" target="_blank" rel="noopener noreferrer nofollow" class="ov-link">
+            <button type="button" class="ov-link dv-link-btn" @click="benefitsOpen = true">
               {{ t('sr.dashboard.upsell.allBenefits') }}
-              <i class="icon icon-external-link" />
-            </a>
+              <i class="icon icon-chevron-right" />
+            </button>
           </div>
           <ul class="dv-ben-list">
             <li>{{ t('sr.dashboard.primeAdds.l1') }}</li>
@@ -1092,6 +1144,69 @@ export default {
         </div>
       </div>
     </div>
+
+    <!-- ============ All Prime benefits popup ============
+         The mockup's modal-prime-benefits: the upsell buttons open it in
+         place of going out to the website. Community only in practice, since
+         every button that leads here is gated the same way -->
+    <div v-if="benefitsOpen" class="dv-modal" data-testid="sr-overview-prime-benefits" @click.self="benefitsOpen = false">
+      <div class="dv-modal-card" role="dialog" aria-modal="true">
+        <div class="dv-modal-head">
+          <h3>
+            <!-- icon-gem is not in the runtime icon font, so the diamond is
+                 inline, like in the upsell banner -->
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--ov-prime)" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3h12l4 6-10 13L2 9Z" />
+              <path d="M11 3 8 9l4 13 4-13-3-6" />
+              <path d="M2 9h20" />
+            </svg>
+            {{ t('sr.dashboard.benefits.title') }}
+          </h3>
+          <button type="button" class="btn role-primary btn-sm" @click="benefitsOpen = false">
+            <i class="icon icon-close" />
+          </button>
+        </div>
+        <div class="dv-modal-body">
+          <template v-for="group in benefitGroups" :key="group.group">
+            <div class="dv-ben-group">{{ t(`sr.dashboard.benefits.groups.${group.group}`) }}</div>
+            <div v-for="b in group.items" :key="b" class="dv-ben">
+              <span class="dv-ben-icon">
+                <!-- The markup is the static BENEFIT_ICONS constant, not data -->
+                <!-- eslint-disable vue/no-v-html -->
+                <svg
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  v-html="benefitIcon(b)"></svg>
+                <!-- eslint-enable vue/no-v-html -->
+              </span>
+              <div class="dv-ben-text">
+                <div class="dv-ben-title">{{ t(`sr.dashboard.benefits.items.${b}.title`) }}</div>
+                <div class="dv-ben-desc">{{ t(`sr.dashboard.benefits.items.${b}.desc`) }}</div>
+              </div>
+              <span class="dv-ben-badge ov-pill info">{{ t('sr.dashboard.benefits.notInCommunity') }}</span>
+            </div>
+          </template>
+        </div>
+        <div class="dv-modal-foot">
+          <span class="dv-ben-note">{{ t('sr.dashboard.benefits.footnote') }}</span>
+          <div class="dv-modal-actions">
+            <button type="button" class="btn role-secondary" @click="benefitsOpen = false">
+              {{ t('generic.close') }}
+            </button>
+            <router-link :to="lizLocation()" class="btn dv-btn-primary dv-liz" @click="benefitsOpen = false">
+              {{ t('sr.dashboard.benefits.planLiz') }}
+            </router-link>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -1100,6 +1215,9 @@ export default {
   --ov-crit: var(--error);
   --ov-crit-text: var(--error-text);
   --ov-crit-soft: rgba(204, 0, 0, 0.12);
+  // A faint critical red for large text on the card background, in the tone of
+  // the soft fills; the solid red is too strong there, the white unreadable
+  --ov-crit-faint: rgba(204, 0, 0, 0.5);
   --ov-warn: var(--warning);
   --ov-warn-text: var(--warning-text);
   --ov-warn-soft: rgba(255, 153, 0, 0.12);
@@ -1317,6 +1435,8 @@ export default {
 
     strong {
       font-weight: 700;
+      // The label stands a little apart from the remediation text it leads
+      margin-right: 8px;
     }
 
     .dv-warn-icon {
@@ -1401,6 +1521,145 @@ export default {
     font-weight: 700;
   }
 
+  // A button made to read like the links around it: the popup's opener in
+  // the What Prime adds card
+  button.ov-link {
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    color: var(--primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  // ---- All Prime benefits popup ----
+  .dv-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(15, 17, 20, 0.78);
+
+    .dv-modal-card {
+      background: var(--box-bg);
+      border: 1px solid var(--ov-line);
+      border-radius: 8px;
+      width: 100%;
+      max-width: 860px;
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+
+    .dv-modal-head {
+      padding: 16px 22px;
+      border-bottom: 1px solid var(--ov-line);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+
+      h3 {
+        margin: 0;
+        font-size: 16px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+    }
+
+    // flex: 1 with min-height: 0 so a tall list scrolls inside the card
+    // instead of growing past it: the last group has to stay reachable
+    .dv-modal-body {
+      flex: 1;
+      min-height: 0;
+      padding: 22px;
+      overflow-y: auto;
+      font-size: 13.5px;
+    }
+
+    .dv-modal-foot {
+      padding: 14px 22px;
+      border-top: 1px solid var(--ov-line);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dv-modal-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dv-ben-group {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 18px 0 4px;
+
+      &:first-child {
+        margin-top: 0;
+      }
+    }
+
+    .dv-ben {
+      display: grid;
+      grid-template-columns: 30px minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: start;
+      padding: 11px 0;
+      border-top: 1px solid var(--ov-line);
+
+      .dv-ben-icon {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: var(--ov-prime-soft);
+        color: var(--ov-prime);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .dv-ben-title {
+        font-size: 14px;
+        font-weight: 700;
+      }
+
+      .dv-ben-desc {
+        font-size: 12.5px;
+        color: var(--muted);
+        margin-top: 2px;
+        line-height: 1.45;
+      }
+
+      // The shared pill is the soft fill; here the white label needs the
+      // solid info blue under it to read
+      .dv-ben-badge {
+        white-space: nowrap;
+        margin-top: 2px;
+        color: var(--ov-info-text);
+        background: var(--ov-info);
+      }
+    }
+
+    .dv-ben-note {
+      font-size: 12px;
+      color: var(--muted);
+    }
+  }
+
   .dv-btn {
     font-size: 12px;
     padding: 5px 11px;
@@ -1454,13 +1713,14 @@ export default {
   }
 
   // C1's remediation block shares the row's background; only the label is
-  // red, so nothing competes with the critical pill
+  // coloured, in the faint countdown red C2's rows use, so nothing competes
+  // with the critical pill
   .c1-list .dv-warn.critical {
     background: transparent;
     color: inherit;
 
     strong {
-      color: var(--ov-crit);
+      color: var(--ov-crit-faint);
     }
   }
 
@@ -1484,6 +1744,12 @@ export default {
 
     &.warning {
       border-left-color: var(--ov-warn);
+    }
+
+    // The Remediation label reads in the countdown's faint red here too,
+    // over the soft tint the row keeps (C1)
+    .dv-warn strong {
+      color: var(--ov-crit-faint);
     }
 
     .v1-rank {
@@ -1531,6 +1797,11 @@ export default {
       grid-template-columns: minmax(0, 1fr) 260px;
       gap: 22px;
       align-items: center;
+
+      // On Prime the CTA column is not rendered, so nothing reserves it
+      &.one-col {
+        grid-template-columns: minmax(0, 1fr);
+      }
     }
 
     .c2-title {
@@ -1569,20 +1840,14 @@ export default {
         display: block;
         height: 100%;
 
-        &.critical {
+        // The two halves of the exposure bar: red for the Rancher checks,
+        // yellow for the cluster checks
+        &.rancher {
           background: var(--ov-crit);
         }
 
-        &.warning {
+        &.cluster {
           background: var(--ov-warn);
-        }
-
-        &.info {
-          background: var(--ov-info);
-        }
-
-        &.prime {
-          background: var(--ov-prime);
         }
       }
     }
@@ -1647,8 +1912,9 @@ export default {
       flex-direction: column;
       gap: 6px;
 
+      // The top accent matches the faint countdown colour, not the solid red
       &.critical {
-        border-top-color: var(--ov-crit);
+        border-top-color: var(--ov-crit-faint);
       }
 
       &.warning {
@@ -1685,8 +1951,10 @@ export default {
         }
       }
 
+      // The big countdown stays readable on the card but keeps the faint tone
+      // of the "If not fixed" label, not the solid critical red
       &.critical .v2-num {
-        color: var(--ov-crit-text);
+        color: var(--ov-crit-faint);
       }
 
       &.warning .v2-num {
@@ -1710,8 +1978,14 @@ export default {
         color: var(--muted);
       }
 
+      // Flat against the card, the label in the countdown's faint red
       .dv-warn {
         flex: 1;
+        background: var(--box-bg);
+
+        strong {
+          color: var(--ov-crit-faint);
+        }
       }
 
       .v2-actions {
@@ -2180,6 +2454,21 @@ export default {
   @media (max-width: 1100px) {
     .dv-more {
       grid-template-columns: 1fr;
+    }
+
+    // The popup drops the icon tile and lets the footer wrap
+    .dv-modal {
+      .dv-ben {
+        grid-template-columns: minmax(0, 1fr) auto;
+
+        .dv-ben-icon {
+          display: none;
+        }
+      }
+
+      .dv-modal-foot {
+        flex-wrap: wrap;
+      }
     }
 
     .c2-grid,

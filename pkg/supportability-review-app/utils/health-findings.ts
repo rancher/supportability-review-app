@@ -20,9 +20,63 @@ export type Finding = {
   priority: string;
   remediation: string;
   severity: Severity;
+  /** Which control the check ran under: a cluster-side one or Rancher's */
+  control?: 'cluster' | 'rancher';
   /** The clusters the severity was found on */
   clusters: ClusterResult[];
 };
+
+// The cluster results list their groups flat: which control a group belongs
+// to is written only in the check_list, in the entry for the cluster's
+// benchmark version. Map group id -> control through it; a benchmark that is
+// not in the list is not guessed at.
+function controlByGroup(report: any, cluster: any): Record<string, { id: number; text: string }> {
+  const out: Record<string, { id: number; text: string }> = {};
+
+  for (const entries of Object.values(report?.check_list || {}) as any[]) {
+    for (const entry of entries || []) {
+      if (entry?.cluster_type !== cluster?.benchmark_version) {
+        continue;
+      }
+
+      for (const control of entry?.controls || []) {
+        for (const group of control?.groups || []) {
+          const groupId = String(group.group_id);
+
+          if (!out[groupId]) {
+            out[groupId] = { id: Number(control.control_id), text: control.text || '' };
+          }
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+// Which side of the C2 split a control lands on, said by id and name
+// together: the Rancher checks on one side, and everything the checks run
+// against the clusters themselves (the common cluster checks, and the RKE2,
+// K3S and Harvester cluster checks) on the other. Anything else is left out.
+function controlOf(control?: { id: number; text: string }): 'cluster' | 'rancher' | undefined {
+  if (!control) {
+    return undefined;
+  }
+  if (control.id === 5 && control.text === 'Rancher Checks') {
+    return 'rancher';
+  }
+  if (control.id === 1 && control.text === 'Cluster Checks - Common') {
+    return 'cluster';
+  }
+  if (
+    control.id === 2 &&
+    ['RKE2 Cluster Checks', 'K3S Cluster Checks', 'Harvester Cluster Checks'].includes(control.text)
+  ) {
+    return 'cluster';
+  }
+
+  return undefined;
+}
 
 export const SEVERITIES: Severity[] = ['errorHigh', 'errorMedium', 'errorLow', 'warning', 'passed'];
 
@@ -54,6 +108,8 @@ export function buildFindings(report: any): Finding[] {
   const byKey = new Map<string, Finding>();
 
   for (const cluster of report?.clusters || []) {
+    const groupControls = controlByGroup(report, cluster);
+
     for (const group of cluster.groups || []) {
       for (const check of group.checks || []) {
         const severity = severityOf(check.state, check.priority);
@@ -80,6 +136,7 @@ export function buildFindings(report: any): Finding[] {
             priority: check.priority || '',
             remediation: check.remediation || '',
             severity,
+            control: controlOf(groupControls[String(group.group_id)]),
             clusters: [result]
           });
         } else if (SEVERITY_ORDER[severity] < SEVERITY_ORDER[existing.severity]) {

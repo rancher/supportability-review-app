@@ -52,6 +52,8 @@ export type OverviewItem = {
   deadline?: string;
   /** A row of the analyzer report; the C2 CVE strip counts these */
   fromReport?: boolean;
+  /** The analyzer control the check ran under; the C2 strip colours by it */
+  control?: 'cluster' | 'rancher';
   /** The finding's own severity behind `severity`, for views that name the
    * engine's Error (High)/(Medium)/(Low) instead of the three display levels */
   findingSeverity?: Finding['severity'];
@@ -177,6 +179,7 @@ function findingsItems(input: OverviewInput): OverviewItem[] {
         // for the mockup's invented consequence text
         detail: f.remediation || undefined,
         fromReport: true,
+        control: f.control,
         runId: input.runId || undefined,
         lizPrompt: `${f.title}${where.length ? ` (${where.join(', ')})` : ''}. How do I fix this?`
       };
