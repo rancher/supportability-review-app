@@ -52,6 +52,11 @@ export type OverviewItem = {
   deadline?: string;
   /** A row of the analyzer report; the C2 CVE strip counts these */
   fromReport?: boolean;
+  /** The finding's own severity behind `severity`, for views that name the
+   * engine's Error (High)/(Medium)/(Low) instead of the three display levels */
+  findingSeverity?: Finding['severity'];
+  /** The finding's own Category (the analyzer's vector) behind `category` */
+  findingCategory?: string;
   /** The Engine run to link the finding back to */
   runId?: string;
   /** The question to prefill Liz with */
@@ -161,6 +166,8 @@ function findingsItems(input: OverviewInput): OverviewItem[] {
       return {
         id: `finding|${f.key}`,
         severity,
+        findingSeverity: f.severity,
+        findingCategory: f.category || undefined,
         category: categoryOf(f),
         score: SEVERITY_SCORE[f.severity],
         urgency: severity === 'critical' ? 0 : ONGOING_URGENCY,

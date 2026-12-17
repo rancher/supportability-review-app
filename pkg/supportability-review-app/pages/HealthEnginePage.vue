@@ -45,11 +45,14 @@ const STATUS_REFRESH_MS = 30 * 1000;
 const STATUS_REFRESH_FAST_MS = 3 * 1000;
 const STATUS_FAST_FOR_MS = 60 * 1000;
 
+// The same view C1 takes: only Error (High) is critical red, the other two
+// error levels read as the warning yellow, and the engine's Warning sits at
+// the dashboard's info level, blue
 const SEVERITY_COLORS = {
   errorHigh: 'bg-error',
-  errorMedium: 'bg-error',
-  errorLow: 'bg-error',
-  warning: 'bg-warning',
+  errorMedium: 'bg-warning',
+  errorLow: 'bg-warning',
+  warning: 'bg-info',
   passed: 'bg-success'
 };
 
@@ -926,18 +929,24 @@ export default {
 
     // Filled with the same colors as the Severity badges: yellow text on the light
     // theme's white background is hard to read.
-    &.active.errorHigh,
-    &.active.errorMedium,
-    &.active.errorLow {
+    &.active.errorHigh {
       color: var(--on-error-banner, var(--error-text));
       background: var(--error-badge, var(--error));
       border-color: var(--error-badge, var(--error));
     }
 
-    &.active.warning {
+    &.active.errorMedium,
+    &.active.errorLow {
       color: var(--on-warning-banner, var(--warning-text));
       background: var(--warning-badge, var(--warning));
       border-color: var(--warning-badge, var(--warning));
+    }
+
+    &.active.warning {
+      color: var(--on-info-banner, var(--info-text));
+      background: var(--info-badge, var(--info));
+      // the fill is soft, so the border keeps the active state visible
+      border-color: var(--on-info-banner, var(--info));
     }
 
     &.active.passed {
@@ -1042,6 +1051,11 @@ export default {
   .badge-compat.bg-warning {
     color: var(--on-warning-banner, var(--warning-text));
     background: var(--warning-badge, var(--warning));
+  }
+
+  .badge-compat.bg-info {
+    color: var(--on-info-banner, var(--info-text));
+    background: var(--info-badge, var(--info));
   }
 
   .badge-compat.bg-success {
