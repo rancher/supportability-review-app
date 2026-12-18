@@ -14,7 +14,7 @@ import { bundleDataUrl, HEALTH_CHECK_LABEL, HEALTH_CHECK_LABEL_VALUE, isRancherP
 import { helperData } from '../utils/helper-data';
 import { kubernetesSupport } from '../utils/k8s-support';
 import { loadProductRegistrations, productRegistration } from '../utils/product-registration';
-import { buildOverviewItems, CATEGORY_ORDER, restItems, sortByUrgency, topItems } from '../utils/overview';
+import { buildOverviewItems, restItems, sortByUrgency, topItems } from '../utils/overview';
 
 const DATE_FORMAT = 'date-format';
 const TIME_FORMAT = 'time-format';
@@ -62,19 +62,28 @@ const BENEFIT_ICONS = {
   sla: '<path d="M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5a9 9 0 0 1 18 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
   cncf: '<path d="M3 13h7v7H3zM14 13h7v7h-7zM8.5 3h7v7h-7z"/>',
   assistant: '<path d="M13 2 3 14h7l-1 8 10-12h-7z"/>',
-  maint: '<path d="M6 3v12"/><path d="M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M18 9a9 9 0 0 1-9 9"/>',
-  patch: '<g transform="rotate(45 12 12)"><path d="M5 9h14a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6"/><path d="M10 12h.01M12 12h.01M14 12h.01"/></g>',
+  maint:
+    '<path d="M6 3v12"/><path d="M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  patch:
+    '<g transform="rotate(45 12 12)"><path d="M5 9h14a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6"/><path d="M10 12h.01M12 12h.01M14 12h.01"/></g>',
   cve: '<path d="M12 5a7 7 0 0 1 7 7v2a7 7 0 0 1-14 0v-2a7 7 0 0 1 7-7"/><path d="M3 14h3m12 0h3M6 18l2-1.5m10 1.5-2-1.5"/><path d="M4 4 20 20"/>',
-  appCollection: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
-  registry: '<path d="M22 8.5V20a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8.5"/><path d="m2 8 10-5 10 5"/><path d="M7 21v-8h10v8"/><path d="M7 16.5h10"/>',
-  certifiedStack: '<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/>',
-  provenance: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6"/><path d="M14 2v6h5"/><path d="M8 17c1-2.2 2 1.2 3.4-1s1.6 1 3-1"/>',
-  enterpriseLifecycle: '<path d="M8 2v4m8-4v4"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
+  appCollection:
+    '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
+  registry:
+    '<path d="M22 8.5V20a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8.5"/><path d="m2 8 10-5 10 5"/><path d="M7 21v-8h10v8"/><path d="M7 16.5h10"/>',
+  certifiedStack:
+    '<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/>',
+  provenance:
+    '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6"/><path d="M14 2v6h5"/><path d="M8 17c1-2.2 2 1.2 3.4-1s1.6 1 3-1"/>',
+  enterpriseLifecycle:
+    '<path d="M8 2v4m8-4v4"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
   inPlaceMove: '<path d="m8 3-4 4 4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
   liz: '<path d="M4 20 14 10m-2-2 4 4"/><path d="M17 3v4m-2-2h4"/>',
-  virtualClusters: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M12 8v3M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/>',
+  virtualClusters:
+    '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M12 8v3M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/>',
   idp: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M5.5 15.5c1.2-1.6 3.8-1.6 5 0"/><path d="M14 9h4m-4 3h4m-4 3h2"/>',
-  earlyAccess: '<path d="M10 2v7.5L4.6 18.6A2 2 0 0 0 6.3 21h11.4a2 2 0 0 0 1.7-2.4L14 9.5V2"/><path d="M8.5 2h7"/><path d="M7 15h10"/>'
+  earlyAccess:
+    '<path d="M10 2v7.5L4.6 18.6A2 2 0 0 0 6.3 21h11.4a2 2 0 0 0 1.7-2.4L14 9.5V2"/><path d="M8.5 2h7"/><path d="M7 15h10"/>'
 };
 
 // The latest completed run is followed, the way the Engine page does it
@@ -285,10 +294,7 @@ export default {
     c1Top() {
       const critical = this.items.filter((i) => i.severity === 'critical');
 
-      return topItems([
-        ...critical.filter((i) => this.primeLine(i)),
-        ...critical.filter((i) => !this.primeLine(i))
-      ]);
+      return topItems([...critical.filter((i) => this.primeLine(i)), ...critical.filter((i) => !this.primeLine(i))]);
     },
 
     c1Rest() {
@@ -305,30 +311,25 @@ export default {
     },
 
     rest() {
-      // C2's attention keeps only the Security rows, so what it does not show
-      // has to come through here
-      return restItems(this.items, this.design === 2 ? this.urgent : this.top);
+      // C2's attention keeps only the Security rows and C3's only the five
+      // closest deadlines, so what they do not show has to come through
+      // here. The exclusion is the set the design actually drew, so Other
+      // findings never repeats one of the cards above it
+      if (this.design === 2) {
+        return restItems(this.items, this.urgent);
+      }
+
+      if (this.design === 3) {
+        return restItems(this.items, this.c3Items);
+      }
+
+      return restItems(this.items, this.top);
     },
 
     // C2 leads with the analyzer's Security rows: those are the CVE findings
     // of the latest run
     securityItems() {
       return this.items.filter((i) => i.category === 'security' && i.fromReport);
-    },
-
-    // C3's tiles: the worst item per category that has one, in mockup order
-    byCategory() {
-      const out = [];
-
-      for (const category of CATEGORY_ORDER) {
-        const list = this.items.filter((i) => i.category === category);
-
-        if (list.length) {
-          out.push({ category, item: list[0], count: list.length });
-        }
-      }
-
-      return out;
     },
 
     // The Upcoming deadlines list: dated items, soonest first
@@ -381,6 +382,15 @@ export default {
     // to impact; everything else goes to Other findings
     urgent() {
       return topItems(sortByUrgency(this.securityItems));
+    },
+
+    // C3's Countdown: the items with an explicit date — a certificate's
+    // expiry, a Kubernetes End of Life — the five whose date comes first.
+    // A track with no deadline on it is not a countdown, so the undated
+    // findings stay out; this is the mockup's P2 axis in C3's slot, minus
+    // P2's invented SUSE case status, which has no source in the product
+    c3Items() {
+      return topItems(sortByUrgency(this.items.filter((i) => i.deadline)));
     },
 
     checksPassing() {
@@ -598,7 +608,7 @@ export default {
     // Category the report itself carries, the way the Engine page does. The
     // mockup's six groups stay for the generated items and for findings the
     // analyzer left uncategorized. `category` and the grouping logic are
-    // untouched: C3's tiles and the coverage texts keep using them.
+    // untouched: every card names its row with this.
     categoryText(item) {
       return (item.fromReport && item.findingCategory) || this.categoryLabel(item);
     },
@@ -649,16 +659,42 @@ export default {
       return item.deadline ? day(item.deadline).format('MMM D') : this.whenLabel(item);
     },
 
-    coverageLabel(item) {
-      return this.t(`sr.dashboard.coverage.${item.category}`);
+    // The mockup P2's track position: overdue items sit at the left edge,
+    // ongoing ones past the right one, and the two-week horizon lands at
+    // 87%. The linear run past two weeks is clamped to the ongoing position
+    // so a dated item cannot leave the bar; the mockup's invented data never
+    // reached the range the formula would overflow in
+    trackPos(item) {
+      const u = item.urgency === undefined ? 30 : item.urgency;
+
+      if (u < 0) {
+        return 2;
+      }
+      if (u === 0) {
+        return 7;
+      }
+      if (u >= 30) {
+        return 96;
+      }
+
+      return Math.min(7 + (u / 14) * 80, 96);
     },
 
-    // The With Rancher Prime line, on C1's rows. It is shown only for the
-    // checks numbered from PRIME_FIX_CHECK, the ones against Rancher itself:
-    // those are the findings a maintenance release fixes earlier than the
-    // next Community x.y.0. The checks against the clusters themselves get
-    // the same code either way, and the generated items have no check
-    // number, so the line stays off for both
+    // A marker on the track jumps to its card
+    scrollToCard(item) {
+      const el = document.getElementById(`c3-card-${item.id}`);
+
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    },
+
+    // The Fixed by Prime badge, on C1's rows and C3's cards. It is shown
+    // only for the checks numbered from PRIME_FIX_CHECK, the ones against
+    // Rancher itself: those are the findings a maintenance release fixes
+    // earlier than the next Community x.y.0. The checks against the clusters
+    // themselves get the same code either way, and the generated items have
+    // no check number, so the badge stays off for both
     primeLine(item) {
       return String(item.checkId || '').startsWith(PRIME_FIX_CHECK);
     },
@@ -729,7 +765,15 @@ export default {
       <div class="dv-upsell-icon">
         <!-- icon-gem is not in the runtime icon font, so the diamond is
              inline: a cut gem in the Prime green the tile colors itself with -->
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          width="22"
+          height="22"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+          aria-hidden="true">
           <path d="M6 3h12l4 6-10 13L2 9Z" />
           <path d="M11 3 8 9l4 13 4-13-3-6" />
           <path d="M2 9h20" />
@@ -778,7 +822,15 @@ export default {
                    after the severity pill: the cluster list can be long, and
                    behind it the badge would wander out of sight -->
               <span v-if="primeLine(item)" class="ov-pill prime">
-                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="11"
+                  height="11"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linejoin="round"
+                  aria-hidden="true">
                   <path d="M6 3h12l4 6-10 13L2 9Z" />
                   <path d="M11 3 8 9l4 13 4-13-3-6" />
                   <path d="M2 9h20" />
@@ -866,7 +918,11 @@ export default {
             <router-link :to="lizLocation()" class="btn dv-btn dv-btn-prime" style="justify-content: center">
               {{ t('sr.dashboard.upsell.moveLiz') }}
             </router-link>
-            <button type="button" class="btn role-secondary dv-btn" style="justify-content: center" @click="benefitsOpen = true">
+            <button
+              type="button"
+              class="btn role-secondary dv-btn"
+              style="justify-content: center"
+              @click="benefitsOpen = true">
               {{ t('sr.dashboard.upsell.allBenefits') }}
             </button>
           </div>
@@ -919,54 +975,92 @@ export default {
       </div>
     </template>
 
-    <!-- ============ C3 · Coverage Gaps ============ -->
+    <!-- ============ C3 · Countdown ============
+         The mockup's P2 axis in C3's slot, so the switcher stays traceable
+         to the mockup's numbering: the items that carry a date, soonest
+         first, on one time track. P2's live SUSE case status stays out, the
+         same reason the Edition split did — the product has no case data
+         here, and Community and Prime get the same view. -->
     <template v-else-if="design === 3">
-      <div class="dv-card-head attention-head">
-        <h3>{{ t('sr.dashboard.attention.byType') }}</h3>
-        <span class="dv-small">{{ t('sr.dashboard.attention.byTypeHint') }}</span>
+      <!-- The track: five markers by deadline, hidden when there is nothing
+           to put on it -->
+      <div v-if="c3Items.length" class="dv-card v2-strip" data-testid="sr-overview-c3-track">
+        <div class="v2-strip-top">
+          <div class="v2-strip-title">
+            {{ t('sr.dashboard.countdown.title') }}
+            <!-- The first card in the same order, named with its deadline -->
+            <span :class="c3Items[0].severity">{{ itemTitle(c3Items[0]) }} · {{ deadlineLabel(c3Items[0]) }}</span>
+          </div>
+        </div>
+        <div class="v2-track">
+          <div class="v2-bar"></div>
+          <button
+            v-for="(item, i) in c3Items"
+            :key="item.id"
+            type="button"
+            class="v2-marker"
+            :class="item.severity"
+            :style="{ left: `${trackPos(item)}%` }"
+            :title="itemTitle(item)"
+            @click="scrollToCard(item)">
+            {{ i + 1 }}
+          </button>
+        </div>
+        <div class="v2-ticks">
+          <span class="now">{{ t('sr.dashboard.countdown.track.now') }}</span>
+          <span class="week">{{ t('sr.dashboard.countdown.track.week') }}</span>
+          <span class="two-weeks">{{ t('sr.dashboard.countdown.track.twoWeeks') }}</span>
+        </div>
       </div>
-      <div class="v3-grid" data-testid="sr-overview-attention">
-        <div v-for="tile in byCategory" :key="tile.category" class="v3-tile" :class="tile.item.severity">
-          <div class="v3-head">
-            <div class="v3-cat">{{ categoryText(tile.item) }}</div>
-            <div class="v3-count">
-              {{ t('sr.dashboard.attention.issueCount', { count: tile.count }) }}
-            </div>
+
+      <div class="v2-grid" data-testid="sr-overview-attention">
+        <div
+          v-for="(item, i) in c3Items"
+          :id="`c3-card-${item.id}`"
+          :key="item.id"
+          class="v2-card"
+          :class="item.severity">
+          <div class="v2-order">{{ i + 1 }} · {{ categoryText(item) }}</div>
+          <div class="v2-count">
+            <span class="v2-num" :class="{ word: countdown(item).word }">{{ countdown(item).value }}</span>
+            <span class="v2-unit">{{ countdown(item).unit }}</span>
           </div>
-          <span class="ov-pill" :class="tile.item.severity">{{ severityLabel(tile.item) }}</span>
-          <div class="v3-title">{{ itemTitle(tile.item) }}</div>
-          <div class="v3-meta">
-            <code v-for="w in tile.item.where" :key="w">{{ w }}</code>
-            <span class="ov-when" :class="tile.item.severity">{{ whenLabel(tile.item) }}</span>
+          <!-- Every card on this design has a date: the list above filters
+               on it, so this row and the track's markers always agree -->
+          <div class="v2-meta">{{ deadlineLabel(item) }}</div>
+          <div class="v2-title">{{ itemTitle(item) }}</div>
+          <div class="v2-meta">
+            <code v-for="w in item.where" :key="w">{{ w }}</code>
           </div>
-          <div v-if="itemDetail(tile.item)" class="dv-warn" :class="tile.item.severity">
-            <strong>{{ t('sr.dashboard.ifNotFixed') }}</strong>
-            {{ itemDetail(tile.item) }}
+          <div v-if="itemDetail(item)" class="dv-warn" :class="item.severity">
+            <strong>
+              <svg class="dv-warn-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
+              </svg>
+              {{ t('sr.dashboard.remediation') }}
+            </strong>
+            <!-- The markdown of a report remediation, run through DOMPurify -->
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <span v-if="item.fromReport" class="dv-md" v-html="itemDetailHtml(item)" />
+            <template v-else>{{ itemDetail(item) }}</template>
           </div>
-          <div class="c3-cov">
-            <div class="p">
-              <strong>{{ t('sr.dashboard.withPrime') }}</strong>
-              {{ coverageLabel(tile.item) }}
-            </div>
-          </div>
-          <div class="v3-actions">
-            <router-link
-              v-if="tile.item.lizPrompt"
-              :to="lizLocation(tile.item)"
-              class="btn btn-sm dv-btn-primary dv-liz">
+          <div class="v2-actions">
+            <router-link v-if="item.lizPrompt" :to="lizLocation(item)" class="btn btn-sm dv-btn-primary dv-liz">
               {{ t('sr.dashboard.fixLiz') }}
             </router-link>
-            <router-link v-if="tile.item.toRegistration" :to="registrationLocation" class="btn btn-sm dv-btn-primary">
+            <router-link v-if="item.toRegistration" :to="registrationLocation" class="btn btn-sm dv-btn-primary">
               {{ t('sr.dashboard.register') }}
             </router-link>
-            <router-link v-if="tile.item.fromReport" :to="engineLocation(tile.item)" class="btn btn-sm role-secondary">
+            <router-link v-if="item.fromReport" :to="engineLocation(item)" class="btn btn-sm role-secondary">
               {{ t('sr.dashboard.viewFinding') }}
             </router-link>
           </div>
         </div>
-        <div v-if="!byCategory.length" class="ov-empty">
+        <!-- Not allClear: undated findings may well exist, there is just
+             nothing dated to count down to -->
+        <div v-if="!c3Items.length" class="v2-card ov-empty all">
           <template v-if="!report">{{ t('sr.dashboard.attention.noRunText') }}</template>
-          <template v-else>{{ t('sr.dashboard.attention.allClear') }}</template>
+          <template v-else>{{ t('sr.dashboard.deadlines.empty') }}</template>
         </div>
       </div>
     </template>
@@ -1184,13 +1278,25 @@ export default {
          The mockup's modal-prime-benefits: the upsell buttons open it in
          place of going out to the website. Community only in practice, since
          every button that leads here is gated the same way -->
-    <div v-if="benefitsOpen" class="dv-modal" data-testid="sr-overview-prime-benefits" @click.self="benefitsOpen = false">
+    <div
+      v-if="benefitsOpen"
+      class="dv-modal"
+      data-testid="sr-overview-prime-benefits"
+      @click.self="benefitsOpen = false">
       <div class="dv-modal-card" role="dialog" aria-modal="true">
         <div class="dv-modal-head">
           <h3>
             <!-- icon-gem is not in the runtime icon font, so the diamond is
                  inline, like in the upsell banner -->
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--ov-prime)" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="var(--ov-prime)"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+              aria-hidden="true">
               <path d="M6 3h12l4 6-10 13L2 9Z" />
               <path d="M11 3 8 9l4 13 4-13-3-6" />
               <path d="M2 9h20" />
@@ -1228,9 +1334,9 @@ export default {
               <!-- The compliance rows build on the same open source code:
                    Prime attests them, it does not withhold them, so the
                    Not in Community badge would be the wrong word there -->
-              <span v-if="group.group !== 'compliance'" class="dv-ben-badge ov-pill info">{{
-                t('sr.dashboard.benefits.notInCommunity')
-              }}</span>
+              <span v-if="group.group !== 'compliance'" class="dv-ben-badge ov-pill info">
+                {{ t('sr.dashboard.benefits.notInCommunity') }}
+              </span>
             </div>
           </template>
         </div>
@@ -2050,94 +2156,120 @@ export default {
     }
   }
 
-  // ---- C3 ----
-  .v3-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 12px;
+  // ---- C3 ---- The track over the shared v2-grid cards. The cards' own
+  // styles are C2's; only the strip is new, and it uses the solid severity
+  // colors: the markers are filled tiles, the *-text variables are theirs
+  .v2-strip {
+    padding: 16px 20px 14px;
     margin-bottom: 16px;
 
-    > .ov-empty {
-      grid-column: 1 / -1;
+    .v2-strip-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 18px;
     }
 
-    .v3-tile {
-      background: var(--box-bg);
-      border: 1px solid var(--ov-line);
-      border-radius: 8px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      position: relative;
-      overflow: hidden;
+    .v2-strip-title {
+      font-size: 16px;
+      font-weight: 700;
 
-      &::before {
-        content: '';
+      // The next deadline in the colour the when-chips use on the card
+      span {
+        color: var(--ov-info);
+
+        &.critical {
+          color: var(--ov-crit);
+        }
+
+        &.warning {
+          color: var(--ov-warn-text);
+        }
+      }
+    }
+
+    .v2-track {
+      position: relative;
+      height: 34px;
+      margin: 0 6px;
+
+      .v2-bar {
         position: absolute;
         left: 0;
-        top: 0;
-        bottom: 0;
-        width: 3px;
-        background: var(--ov-info);
+        right: 0;
+        top: 15px;
+        height: 4px;
+        border-radius: 2px;
+        // Urgency, not severity, reads along it: red at the left edge where
+        // the overdue sit, cooling to the info blue past the two-week mark
+        background: linear-gradient(
+          90deg,
+          var(--ov-crit) 0%,
+          var(--ov-crit) 30%,
+          var(--ov-warn) 60%,
+          var(--ov-info) 88%,
+          var(--ov-info) 100%
+        );
+        opacity: 0.75;
       }
 
-      &.critical::before {
-        background: var(--ov-crit);
-      }
-
-      &.warning::before {
-        background: var(--ov-warn);
-      }
-
-      .v3-cat {
-        font-size: 13px;
-        font-weight: 700;
-      }
-
-      .v3-count {
-        font-size: 11px;
-        color: var(--muted);
-      }
-
-      .v3-title {
-        font-size: 14px;
-        font-weight: 700;
-        line-height: 1.35;
-      }
-
-      .v3-meta {
-        font-size: 12px;
-        color: var(--muted);
+      .v2-marker {
+        position: absolute;
+        top: 4px;
+        transform: translateX(-50%);
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border-radius: 50%;
         display: flex;
-        flex-wrap: wrap;
-        gap: 4px 10px;
         align-items: center;
-      }
-
-      .dv-warn {
-        flex: 1;
-        margin-top: 0;
-      }
-
-      .c3-cov {
+        justify-content: center;
         font-size: 12px;
-        border-top: 1px dashed var(--ov-line);
-        padding-top: 8px;
+        font-weight: 700;
+        line-height: 1;
+        background: var(--ov-info);
+        color: var(--ov-info-text);
+        border: 2px solid var(--box-bg);
+        cursor: pointer;
 
-        .p {
-          color: var(--ov-prime-text);
+        &.critical {
+          background: var(--ov-crit);
+          color: var(--ov-crit-text);
+        }
+
+        &.warning {
+          background: var(--ov-warn);
+          color: var(--ov-warn-text);
         }
       }
+    }
 
-      .v3-actions {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
+    .v2-ticks {
+      position: relative;
+      height: 16px;
+      margin: 4px 6px 0;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
 
-        .btn {
-          justify-content: center;
-        }
+      span {
+        position: absolute;
+        transform: translateX(-50%);
+        white-space: nowrap;
+      }
+
+      .now {
+        left: 4%;
+      }
+
+      .week {
+        left: 47%;
+      }
+
+      .two-weeks {
+        left: 87%;
       }
     }
   }
