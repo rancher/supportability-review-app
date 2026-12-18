@@ -1225,7 +1225,12 @@ export default {
                 <div class="dv-ben-title">{{ t(`sr.dashboard.benefits.items.${b}.title`) }}</div>
                 <div class="dv-ben-desc">{{ t(`sr.dashboard.benefits.items.${b}.desc`) }}</div>
               </div>
-              <span class="dv-ben-badge ov-pill info">{{ t('sr.dashboard.benefits.notInCommunity') }}</span>
+              <!-- The compliance rows build on the same open source code:
+                   Prime attests them, it does not withhold them, so the
+                   Not in Community badge would be the wrong word there -->
+              <span v-if="group.group !== 'compliance'" class="dv-ben-badge ov-pill info">{{
+                t('sr.dashboard.benefits.notInCommunity')
+              }}</span>
             </div>
           </template>
         </div>
