@@ -130,10 +130,11 @@ sr:
       title: Known vulnerabilities in what you run
       today: Today, from the latest health check
       rancher: Rancher Manager
+      inLabel: 'in {what}'
       cluster: Clusters
       none: No Security findings in the latest scan.
       noRun: A completed health check run fills in this strip.
-      count: CVEs closed by moving to Prime
+      count: CVEs fixed by Prime
       matched: Matched locally against the analyzer report. Nothing leaves your cluster.
     benefits:
       title: What Rancher Prime adds to your environment
