@@ -87,13 +87,13 @@ sr:
     runCheck: Run Check Now
     design: Design
     designs:
-      c1: C1 · Risk + Prime Fix
-      c2: C2 · Security Exposure
-      c3: C3 · Countdown
+      d1: '1 · Risk + Prime Fix'
+      d2: '2 · Security Exposure'
+      d3: '3 · Countdown'
     hints:
-      c1: Top 5 risks. Each shows what happens if ignored and how Prime fixes it.
-      c2: 'Leads with security: the CVE findings of your latest health check.'
-      c3: 'Next deadlines, soonest first: every item that carries a date, on one track.'
+      d1: Top 5 risks. Each shows what happens if ignored and how Prime fixes it.
+      d2: 'Leads with security: the CVE findings of your latest health check.'
+      d3: 'Next deadlines, soonest first: every item that carries a date, on one track.'
     upsell:
       title: "You're on Rancher Community."
       sub: Community ships x.y.0 releases only. Prime adds every maintenance release, 24/7 SLA support and hardened images. Same open source code, switched in place.
