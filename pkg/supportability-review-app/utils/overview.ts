@@ -6,7 +6,7 @@
 //
 // The items are the mockup's design model (its `dvItems`): severity, category,
 // a ranking score, and the time left until the impact. The page turns them into
-// the four designs (list, cards, tiles, hero).
+// the four designs (list, cards, countdown, hero).
 
 import { daysUntilDate } from './cert-expiry';
 import { kubernetesLifecycle } from './k8s-lifecycle';
@@ -19,16 +19,6 @@ import type { ProductRegistration } from './product-registration';
 export type OverviewSeverity = 'critical' | 'warning' | 'info';
 
 export type OverviewCategory = 'security' | 'availability' | 'stability' | 'lifecycle' | 'compliance' | 'capacity';
-
-// The order C3 groups its tiles in, and the mockup's dvCats
-export const CATEGORY_ORDER: OverviewCategory[] = [
-  'security',
-  'availability',
-  'stability',
-  'compliance',
-  'lifecycle',
-  'capacity'
-];
 
 export type OverviewItem = {
   id: string;
@@ -96,7 +86,7 @@ const CERT_CRITICAL_DAYS = 30;
 // flagged the same way on both pages
 const EOL_CRITICAL_DAYS = 30;
 const EOL_WARNING_DAYS = 90;
-// What a warning without a date is worth in the urgency sort (C2)
+// What a warning without a date is worth in the urgency sort (C2, C3)
 const ONGOING_URGENCY = 30;
 
 const SEVERITY_SCORE: Record<Finding['severity'], number> = {
@@ -409,7 +399,7 @@ export function restItems(items: OverviewItem[], shown: OverviewItem[]): Overvie
   return items.filter((i) => !ids.has(i.id));
 }
 
-/** C2 shows its cards by time to impact: overdue first, ongoing last */
+/** C2 and C3 show their cards by time to impact: overdue first, ongoing last */
 export function sortByUrgency(items: OverviewItem[]): OverviewItem[] {
   return [...items].sort(
     (a, b) => (a.urgency ?? ONGOING_URGENCY) - (b.urgency ?? ONGOING_URGENCY) || b.score - a.score

@@ -89,19 +89,18 @@ sr:
     designs:
       c1: C1 · Risk + Prime Fix
       c2: C2 · Security Exposure
-      c3: C3 · Coverage Gaps
+      c3: C3 · Countdown
       c4: C4 · Two Paths
     hints:
       c1: Top 5 risks. Each shows what happens if ignored and how Prime fixes it.
       c2: 'Leads with security: the CVE findings of your latest health check.'
-      c3: Worst problem per risk type, with the Prime coverage for it.
+      c3: 'Next deadlines, soonest first: every item that carries a date, on one track.'
       c4: 'One hero problem with two paths: fix it yourself, or move to Prime with Liz.'
     upsell:
       title: "You're on Rancher Community."
       sub: Community ships x.y.0 releases only. Prime adds every maintenance release, 24/7 SLA support and hardened images. Same open source code, switched in place.
       moveLiz: Move to Prime with Liz
       allBenefits: All Prime benefits
-    withPrime: 'With Rancher Prime:'
     primeFix: Fixed by Prime
     ifNotFixed: 'If not fixed:'
     remediation: 'Remediation:'
@@ -112,12 +111,9 @@ sr:
       title: Needs Your Attention
       hintRanked: Top 5 · ranked by impact and urgency
       hintUrgent: Top 5 · most urgent first
-      byType: Needs Your Attention — by problem type
-      byTypeHint: Worst problem per risk type
       hero: 'Fix this first · {category}'
       thenThese: 'Then these {count}'
       thenTheseHint: Ranked by impact and urgency
-      issueCount: '{count, plural, =1 {1 issue} other {# issues · showing the worst}}'
       otherFindings: '{count} other findings'
       seeMore: See more
       showLess: Show less
@@ -136,6 +132,13 @@ sr:
       noRun: A completed health check run fills in this strip.
       count: CVEs fixed by Prime
       matched: Matched locally against the analyzer report. Nothing leaves your cluster.
+    countdown:
+      # C3's track strip: the soonest of the dated items, named over the track
+      title: 'Next deadline:'
+      track:
+        now: Now
+        week: 1 week
+        twoWeeks: 2 weeks
     benefits:
       title: What Rancher Prime adds to your environment
       notInCommunity: Not in Community
@@ -219,13 +222,6 @@ sr:
       lifecycle: Support & lifecycle
       compliance: Compliance & audit
       capacity: Capacity
-    coverage:
-      security: Maintenance releases with backported fixes and priority CVE handling
-      availability: 24/7 SLA-backed SUSE support
-      stability: P1 cases triaged by SUSE engineers
-      lifecycle: An 18-month enterprise lifecycle and LTS options
-      compliance: FIPS 140-3, CIS and STIG guidance, signed SBOMs
-      capacity: SUSE support for capacity incidents
     severity:
       critical: Critical
       warning: Warning
