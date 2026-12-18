@@ -395,12 +395,15 @@ export default {
       return this.env.supported === null ? '—' : this.env.supported;
     },
 
-    // The strip splits its findings by the analyzer control: red for the
-    // Rancher checks, yellow for the checks against the clusters themselves;
-    // rows under no known control are left out of the bar
+    // The strip splits its findings by the condition C1's Fixed by Prime
+    // badge uses: red for the checks numbered from 5.4, the ones against
+    // Rancher itself that Prime's maintenance track fixes earlier, yellow
+    // for the checks against the clusters themselves; the rest — security
+    // rows under no known control, and the other Rancher checks the badge
+    // stays off for — are left out of the bar
     barSegments() {
-      const rancher = this.securityItems.filter((i) => i.control === 'rancher').length;
-      const cluster = this.securityItems.filter((i) => i.control === 'cluster').length;
+      const rancher = this.securityItems.filter((i) => this.primeLine(i)).length;
+      const cluster = this.securityItems.filter((i) => i.control === 'cluster' && !this.primeLine(i)).length;
 
       return {
         total: rancher + cluster,
@@ -830,7 +833,7 @@ export default {
             <div class="c2-row">
               <div class="c2-row-head">
                 <span>{{ t('sr.dashboard.cve.today') }}</span>
-                <strong class="crit">{{ barSegments.total }}</strong>
+                <strong>{{ barSegments.total }}</strong>
               </div>
               <div class="c2-bar">
                 <span
@@ -842,8 +845,10 @@ export default {
               </div>
               <div class="c2-legend">
                 <span v-for="part in barSegments.parts" :key="part.key">
+                  <!-- swatch first, then the count beside it: the number the
+                       bar segment stands for reads together with its color -->
                   <i class="seg" :class="part.key"></i>
-                  {{ t(`sr.dashboard.cve.${part.key}`) }} ({{ part.count }})
+                  {{ part.count }} {{ t('sr.dashboard.cve.inLabel', { what: t(`sr.dashboard.cve.${part.key}`) }) }}
                 </span>
                 <span v-if="!barSegments.total">
                   {{ report ? t('sr.dashboard.cve.none') : t('sr.dashboard.cve.noRun') }}
@@ -853,8 +858,8 @@ export default {
             <div class="c2-note">{{ t('sr.dashboard.cve.matched') }}</div>
           </div>
           <!-- The whole CTA is an upsell: Community only. Its number is the
-               Rancher half of the bar: the CVEs Prime's maintenance track
-               closes under the checks one runs against Rancher itself -->
+               red half of the bar: the rows C1 gives the Fixed by Prime
+               badge to, the 5.4 checks one runs against Rancher itself -->
           <div v-if="isPrime !== true" class="c2-cta">
             <div class="c2-cta-big">{{ barSegments.rancher }}</div>
             <div class="c2-cta-label">{{ t('sr.dashboard.cve.count') }}</div>
@@ -1851,12 +1856,10 @@ export default {
       font-size: 13px;
       margin-bottom: 6px;
 
+      // The total is the bar summed, not a piece of it: it stays in the
+      // plain text color, so its color never reads as one of the bar's two
       strong {
         font-size: 18px;
-
-        &.crit {
-          color: var(--ov-crit-text);
-        }
       }
     }
 
@@ -1891,12 +1894,22 @@ export default {
       color: var(--muted);
       margin-top: 4px;
 
+      // The bar's colors, repeated at swatch size: the .c2-bar segment
+      // backgrounds do not reach in here, so the legend says them again
       i.seg {
         display: inline-block;
         width: 8px;
         height: 8px;
         border-radius: 2px;
         margin-right: 4px;
+
+        &.rancher {
+          background: var(--ov-crit);
+        }
+
+        &.cluster {
+          background: var(--ov-warn);
+        }
       }
     }
 
