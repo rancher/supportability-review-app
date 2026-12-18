@@ -19,17 +19,20 @@ import { buildOverviewItems, restItems, sortByUrgency, topItems } from '../utils
 const DATE_FORMAT = 'date-format';
 const TIME_FORMAT = 'time-format';
 
-// The mockup's community designs, numbered as the mockup numbered them. C4 ·
-// Two Paths is gone: unlike C1's severity order, C2's security lead and C3's
-// time track it had no data axis of its own — its hero and rows are C1's top
-// items, and its two paths only say C1's Fixed by Prime badge in prose, and
-// only on a Rancher-side problem where the badge is already on. Edition is
-// not a thing in the product, so only the design switcher stayed; the chosen
-// one outlives a trip to another page, module-scope like the Liz conversation.
+// The dashboard's three designs, numbered 1 to 3. The mockup's C prefix
+// stood for its Community edition, and it went out with the Edition
+// switcher: a Community and a Prime installation see the same designs. The
+// mockup's fourth, C4 · Two Paths, is gone: unlike design 1's severity
+// order, 2's security lead and 3's time track it had no data axis of its
+// own — its hero and rows were design 1's list, and its two paths only said
+// the Fixed by Prime badge in prose, and only where the badge is already
+// on. The code's slot names (c1Top, c3Items, the .c2-strip styles) keep the
+// mockup numbering for traceability. The chosen design outlives a trip to
+// another page, module-scope like the Liz conversation.
 const DESIGNS = [1, 2, 3];
 const DEFAULT_DESIGN = 1;
 
-// The check number the With Rancher Prime line waits for in C1: control 5.4
+// The check number the Fixed by Prime badge waits for on design 1: control 5.4
 // of the analyzer, the Rancher Checks whose fixes Prime backports to the
 // running version
 const PRIME_FIX_CHECK = '5.4';
@@ -289,7 +292,7 @@ export default {
       return topItems(this.items);
     },
 
-    // C1 lists the top five critical items: the engine's Error (High)
+    // Design 1 lists the top five critical items: the engine's Error (High)
     // findings and everything else that reaches critical. What falls off the
     // top five goes to Other findings, together with the Error (Medium) rows.
     // The ones the With Rancher Prime line names lead the list: their fix
@@ -309,17 +312,17 @@ export default {
       );
     },
 
-    // What the shared See more section lists; C1 keeps its own, shorter list
+    // What the shared See more section lists; design 1 keeps its own, shorter list
     shownRest() {
       return this.design === 1 ? this.c1Rest : this.rest;
     },
 
     rest() {
-      // C2's attention keeps only the Security rows and C3's only the five
-      // closest deadlines, so what they do not show has to come through
-      // here. The exclusion is the set the design actually drew, so Other
-      // findings never repeats one of the cards above it; C1 reads c1Rest
-      // and never comes through
+      // Design 2's attention keeps only the Security rows and design 3's
+      // only the five closest deadlines, so what they do not show has to
+      // come through here. The exclusion is the set the design actually
+      // drew, so Other findings never repeats one of the cards above it;
+      // design 1 reads c1Rest and never comes through
       if (this.design === 2) {
         return restItems(this.items, this.urgent);
       }
@@ -327,8 +330,8 @@ export default {
       return restItems(this.items, this.c3Items);
     },
 
-    // C2 leads with the analyzer's Security rows: those are the CVE findings
-    // of the latest run
+    // Design 2 leads with the analyzer's Security rows: those are the CVE
+    // findings of the latest run
     securityItems() {
       return this.items.filter((i) => i.category === 'security' && i.fromReport);
     },
@@ -371,17 +374,18 @@ export default {
       return DESIGNS;
     },
 
-    // C2's attention is its subject: the Security rows of the strip, by time
-    // to impact; everything else goes to Other findings
+    // Design 2's attention is its subject: the Security rows of the strip,
+    // by time to impact; everything else goes to Other findings
     urgent() {
       return topItems(sortByUrgency(this.securityItems));
     },
 
-    // C3's Countdown: the items with an explicit date — a certificate's
-    // expiry, a Kubernetes End of Life — the five whose date comes first.
-    // A track with no deadline on it is not a countdown, so the undated
-    // findings stay out; this is the mockup's P2 axis in C3's slot, minus
-    // P2's invented SUSE case status, which has no source in the product
+    // Design 3, Countdown: the items with an explicit date — a
+    // certificate's expiry, a Kubernetes End of Life — the five whose date
+    // comes first. A track with no deadline on it is not a countdown, so
+    // the undated findings stay out; this is the mockup's P2 axis in the
+    // mockup's C3 slot, minus P2's invented SUSE case status, which has no
+    // source in the product
     c3Items() {
       return topItems(sortByUrgency(this.items.filter((i) => i.deadline)));
     },
@@ -398,8 +402,8 @@ export default {
       return this.env.supported === null ? '—' : this.env.supported;
     },
 
-    // The strip splits its findings by the condition C1's Fixed by Prime
-    // badge uses: red for the checks numbered from 5.4, the ones against
+    // The strip splits its findings by the condition design 1's Fixed by
+    // Prime badge uses: red for the checks numbered from 5.4, the ones against
     // Rancher itself that Prime's maintenance track fixes earlier, yellow
     // for the checks against the clusters themselves; the rest — security
     // rows under no known control, and the other Rancher checks the badge
@@ -627,7 +631,7 @@ export default {
       return this.t('sr.dashboard.when.inDays', { days });
     },
 
-    // C2's big countdown
+    // The big countdown: design 2's cards and design 3's
     countdown(item) {
       const days = item.urgency;
 
@@ -682,7 +686,7 @@ export default {
       }
     },
 
-    // The Fixed by Prime badge, on C1's rows and C3's cards. It is shown
+    // The Fixed by Prime badge, on design 1's rows and design 3's cards. It is shown
     // only for the checks numbered from PRIME_FIX_CHECK, the ones against
     // Rancher itself: those are the findings a maintenance release fixes
     // earlier than the next Community x.y.0. The checks against the clusters
@@ -746,14 +750,14 @@ export default {
         class="dv-tab"
         :class="{ active: design === n }"
         @click="setDesign(n)">
-        {{ t(`sr.dashboard.designs.c${n}`) }}
+        {{ t(`sr.dashboard.designs.d${n}`) }}
       </button>
-      <span class="dv-switcher-hint">{{ t(`sr.dashboard.hints.c${design}`) }}</span>
+      <span class="dv-switcher-hint">{{ t(`sr.dashboard.hints.d${design}`) }}</span>
     </div>
 
-    <!-- Upsell banner, Rancher Community only, and C1 only: of the other
-         designs only C2 carries its own upsell (the CTA column); the button
-         that goes nowhere is the mockup's, kept on purpose -->
+    <!-- Upsell banner, Rancher Community only, and on design 1 only: of
+         the other designs only 2 carries its own upsell (the CTA column);
+         the button that goes nowhere is the mockup's, kept on purpose -->
     <div v-if="design === 1 && isPrime !== true" class="dv-upsell" data-testid="sr-overview-upsell">
       <div class="dv-upsell-icon">
         <!-- icon-gem is not in the runtime icon font, so the diamond is
@@ -797,7 +801,7 @@ export default {
       {{ t('sr.dashboard.reportFailed', { error: reportError }) }}
     </Banner>
 
-    <!-- ============ C1 · Risk + Prime Fix ============ -->
+    <!-- ============ Design 1 · Risk + Prime Fix ============ -->
     <template v-if="design === 1">
       <div class="dv-card c1-list">
         <div class="dv-card-head">
@@ -869,7 +873,7 @@ export default {
       </div>
     </template>
 
-    <!-- ============ C2 · Security Exposure ============ -->
+    <!-- ============ Design 2 · Security Exposure ============ -->
     <template v-else-if="design === 2">
       <div class="dv-card c2-strip" data-testid="sr-overview-cve-strip">
         <div class="c2-grid" :class="{ 'one-col': isPrime === true }">
@@ -903,8 +907,8 @@ export default {
             <div class="c2-note">{{ t('sr.dashboard.cve.matched') }}</div>
           </div>
           <!-- The whole CTA is an upsell: Community only. Its number is the
-               red half of the bar: the rows C1 gives the Fixed by Prime
-               badge to, the 5.4 checks one runs against Rancher itself -->
+               red half of the bar: the rows design 1 gives the Fixed by
+               Prime badge to, the 5.4 checks one runs against Rancher itself -->
           <div v-if="isPrime !== true" class="c2-cta">
             <div class="c2-cta-big">{{ barSegments.rancher }}</div>
             <div class="c2-cta-label">{{ t('sr.dashboard.cve.count') }}</div>
@@ -968,12 +972,12 @@ export default {
       </div>
     </template>
 
-    <!-- ============ C3 · Countdown ============
-         The mockup's P2 axis in C3's slot, so the switcher stays traceable
-         to the mockup's numbering: the items that carry a date, soonest
-         first, on one time track. P2's live SUSE case status stays out, the
-         same reason the Edition split did — the product has no case data
-         here, and Community and Prime get the same view. -->
+    <!-- ============ Design 3 · Countdown ============
+         The mockup's P2 axis in the mockup's C3 slot, so the numbering
+         stays traceable: the items that carry a date, soonest first, on
+         one time track. P2's live SUSE case status stays out, the same
+         reason the Edition split did — the product has no case data here,
+         and Community and Prime get the same view. -->
     <template v-else-if="design === 3">
       <!-- The track: five markers by deadline, hidden when there is nothing
            to put on it -->
@@ -1752,7 +1756,7 @@ export default {
     color: var(--muted);
   }
 
-  // C1's rows carry white text, which the soft red is too light for in the
+  // Design 1's rows carry white text, which the soft red is too light for in the
   // light theme; use the solid critical red instead
   .c1-list .ov-pill.critical {
     background: var(--ov-crit);
@@ -1763,8 +1767,8 @@ export default {
     margin-right: 6px;
   }
 
-  // C1's remediation block shares the row's background; only the label is
-  // coloured, in the faint countdown red C2's rows use, so nothing competes
+  // Design 1's remediation block shares the row's background; only the label
+  // is coloured, in the faint countdown red design 2's rows use, so nothing competes
   // with the critical pill
   .c1-list .dv-warn.critical {
     background: transparent;
@@ -1798,7 +1802,7 @@ export default {
     }
 
     // The Remediation label reads in the countdown's faint red here too,
-    // over the soft tint the row keeps (C1)
+    // over the soft tint the row keeps (design 1)
     .dv-warn strong {
       color: var(--ov-crit-faint);
     }
@@ -2061,7 +2065,7 @@ export default {
   }
 
   // ---- C3 ---- The track over the shared v2-grid cards. The cards' own
-  // styles are C2's; only the strip is new, and it uses the solid severity
+  // styles are design 2's; only the strip is new, and it uses the solid severity
   // colors: the markers are filled tiles, the *-text variables are theirs
   .v2-strip {
     padding: 16px 20px 14px;
