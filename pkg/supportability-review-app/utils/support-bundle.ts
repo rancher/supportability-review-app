@@ -397,19 +397,10 @@ async function failTask(model: any, id: string, title: string, message: string):
 // of the red one failTask would show.
 async function cancelTask(model: any, id: string, title: string, message: string): Promise<void> {
   await model.$dispatch('notifications/remove', id, { root: true });
-  await model.$dispatch(
-    'notifications/add',
-    { id, title, message, level: NotificationLevel.Info },
-    { root: true }
-  );
+  await model.$dispatch('notifications/add', { id, title, message, level: NotificationLevel.Info }, { root: true });
 }
 
-async function waitForPodRunning(
-  model: any,
-  url: string,
-  timeoutMs = 120000,
-  signal?: AbortSignal
-): Promise<any> {
+async function waitForPodRunning(model: any, url: string, timeoutMs = 120000, signal?: AbortSignal): Promise<any> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     checkCancelled(signal);
