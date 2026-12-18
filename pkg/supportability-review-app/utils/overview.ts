@@ -6,7 +6,7 @@
 //
 // The items are the mockup's design model (its `dvItems`): severity, category,
 // a ranking score, and the time left until the impact. The page turns them into
-// the four designs (list, cards, countdown, hero).
+// the three designs (list, cards, countdown).
 
 import { daysUntilDate } from './cert-expiry';
 import { kubernetesLifecycle } from './k8s-lifecycle';
