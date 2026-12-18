@@ -87,7 +87,7 @@ sr:
     runCheck: Run Check Now
     design: Design
     designs:
-      c1: C1 · Risk
+      c1: C1 · Risk + Prime Fix
       c2: C2 · Security Exposure
       c3: C3 · Coverage Gaps
       c4: C4 · Two Paths
@@ -102,6 +102,7 @@ sr:
       moveLiz: Move to Prime with Liz
       allBenefits: All Prime benefits
     withPrime: 'With Rancher Prime:'
+    primeFix: Fixed by Prime
     ifNotFixed: 'If not fixed:'
     remediation: 'Remediation:'
     fixLiz: Ask Liz

@@ -25,6 +25,11 @@ const TIME_FORMAT = 'time-format';
 const DESIGNS = [1, 2, 3, 4];
 const DEFAULT_DESIGN = 1;
 
+// The check number the With Rancher Prime line waits for in C1: control 5.4
+// of the analyzer, the Rancher Checks whose fixes Prime backports to the
+// running version
+const PRIME_FIX_CHECK = '5.4';
+
 let savedDesign = DEFAULT_DESIGN;
 let savedMoreOpen = false;
 
@@ -274,8 +279,16 @@ export default {
     // C1 lists the top five critical items: the engine's Error (High)
     // findings and everything else that reaches critical. What falls off the
     // top five goes to Other findings, together with the Error (Medium) rows.
+    // The ones the With Rancher Prime line names lead the list: their fix
+    // has a shorter path, so they are the actionable Prime stories at the
+    // top; the rest keep the builder's own severity/urgency order
     c1Top() {
-      return topItems(this.items.filter((i) => i.severity === 'critical'));
+      const critical = this.items.filter((i) => i.severity === 'critical');
+
+      return topItems([
+        ...critical.filter((i) => this.primeLine(i)),
+        ...critical.filter((i) => !this.primeLine(i))
+      ]);
     },
 
     c1Rest() {
@@ -637,6 +650,16 @@ export default {
       return this.t(`sr.dashboard.coverage.${item.category}`);
     },
 
+    // The With Rancher Prime line, on C1's rows. It is shown only for the
+    // checks numbered from PRIME_FIX_CHECK, the ones against Rancher itself:
+    // those are the findings a maintenance release fixes earlier than the
+    // next Community x.y.0. The checks against the clusters themselves get
+    // the same code either way, and the generated items have no check
+    // number, so the line stays off for both
+    primeLine(item) {
+      return String(item.checkId || '').startsWith(PRIME_FIX_CHECK);
+    },
+
     benefitIcon(key) {
       return BENEFIT_ICONS[key] || '';
     }
@@ -746,6 +769,19 @@ export default {
           <div class="v1-body">
             <div class="v1-meta">
               <span class="ov-pill" :class="item.severity">{{ severityLabel(item) }}</span>
+              <!-- The Prime-fixable badge, on the checks it is real for: a
+                   maintenance release can fix this one earlier than the next
+                   Community x.y.0, so it gets the green label. It sits right
+                   after the severity pill: the cluster list can be long, and
+                   behind it the badge would wander out of sight -->
+              <span v-if="primeLine(item)" class="ov-pill prime">
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 3h12l4 6-10 13L2 9Z" />
+                  <path d="M11 3 8 9l4 13 4-13-3-6" />
+                  <path d="M2 9h20" />
+                </svg>
+                {{ t('sr.dashboard.primeFix') }}
+              </span>
               <span class="ov-cat">{{ categoryText(item) }}</span>
               <code v-for="w in item.where" :key="w">{{ w }}</code>
             </div>
@@ -762,12 +798,6 @@ export default {
               <span v-if="item.fromReport" class="dv-md" v-html="itemDetailHtml(item)" />
               <template v-else>{{ itemDetail(item) }}</template>
             </div>
-            <!-- With Rancher Prime line, kept for the next round of tuning
-            <div class="dv-prime">
-              <strong>{{ t('sr.dashboard.withPrime') }}</strong>
-              {{ coverageLabel(item) }}
-            </div>
-            -->
           </div>
           <div class="v1-side">
             <span class="ov-when" :class="item.severity">{{ whenLabel(item) }}</span>
@@ -1397,6 +1427,16 @@ export default {
       color: var(--ov-info-text);
       background: var(--ov-info-soft);
     }
+
+    // The Rancher Prime green, for the Prime-fixable badge; the gem is the
+    // inline diamond the upsell uses, currentColor makes it match the text
+    &.prime {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--ov-prime-text);
+      background: var(--ov-prime-soft);
+    }
   }
 
   .ov-cat {
@@ -1499,15 +1539,6 @@ export default {
     :deep(h4) {
       font-size: 13px;
       margin: 6px 0 2px;
-    }
-  }
-
-  .dv-prime {
-    margin-top: 6px;
-    font-size: 12.5px;
-
-    strong {
-      color: var(--ov-prime-text);
     }
   }
 

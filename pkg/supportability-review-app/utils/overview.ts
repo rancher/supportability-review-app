@@ -59,6 +59,9 @@ export type OverviewItem = {
   findingSeverity?: Finding['severity'];
   /** The finding's own Category (the analyzer's vector) behind `category` */
   findingCategory?: string;
+  /** The report's check number, the one the Engine rows show (e.g. 5.4.x);
+   * the generated items have none */
+  checkId?: string;
   /** The Engine run to link the finding back to */
   runId?: string;
   /** The question to prefill Liz with */
@@ -170,6 +173,7 @@ function findingsItems(input: OverviewInput): OverviewItem[] {
         severity,
         findingSeverity: f.severity,
         findingCategory: f.category || undefined,
+        checkId: f.checkId,
         category: categoryOf(f),
         score: SEVERITY_SCORE[f.severity],
         urgency: severity === 'critical' ? 0 : ONGOING_URGENCY,
