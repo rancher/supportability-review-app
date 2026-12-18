@@ -19,10 +19,14 @@ import { buildOverviewItems, restItems, sortByUrgency, topItems } from '../utils
 const DATE_FORMAT = 'date-format';
 const TIME_FORMAT = 'time-format';
 
-// The mockup's four community designs. Edition is not a thing in the product,
-// so only the design switcher stayed; the chosen one outlives a trip to
-// another page, module-scope like the Liz conversation.
-const DESIGNS = [1, 2, 3, 4];
+// The mockup's community designs, numbered as the mockup numbered them. C4 ·
+// Two Paths is gone: unlike C1's severity order, C2's security lead and C3's
+// time track it had no data axis of its own — its hero and rows are C1's top
+// items, and its two paths only say C1's Fixed by Prime badge in prose, and
+// only on a Rancher-side problem where the badge is already on. Edition is
+// not a thing in the product, so only the design switcher stayed; the chosen
+// one outlives a trip to another page, module-scope like the Liz conversation.
+const DESIGNS = [1, 2, 3];
 const DEFAULT_DESIGN = 1;
 
 // The check number the With Rancher Prime line waits for in C1: control 5.4
@@ -314,16 +318,13 @@ export default {
       // C2's attention keeps only the Security rows and C3's only the five
       // closest deadlines, so what they do not show has to come through
       // here. The exclusion is the set the design actually drew, so Other
-      // findings never repeats one of the cards above it
+      // findings never repeats one of the cards above it; C1 reads c1Rest
+      // and never comes through
       if (this.design === 2) {
         return restItems(this.items, this.urgent);
       }
 
-      if (this.design === 3) {
-        return restItems(this.items, this.c3Items);
-      }
-
-      return restItems(this.items, this.top);
+      return restItems(this.items, this.c3Items);
     },
 
     // C2 leads with the analyzer's Security rows: those are the CVE findings
@@ -368,14 +369,6 @@ export default {
 
     designOptions() {
       return DESIGNS;
-    },
-
-    hero() {
-      return this.top[0] || null;
-    },
-
-    afterHero() {
-      return this.top.slice(1);
     },
 
     // C2's attention is its subject: the Security rows of the strip, by time
@@ -758,9 +751,9 @@ export default {
       <span class="dv-switcher-hint">{{ t(`sr.dashboard.hints.c${design}`) }}</span>
     </div>
 
-    <!-- Upsell banner, Rancher Community only, and C1 only: the other
-         designs carry their own upsell (C2's CTA); the button that goes
-         nowhere is the mockup's, kept on purpose -->
+    <!-- Upsell banner, Rancher Community only, and C1 only: of the other
+         designs only C2 carries its own upsell (the CTA column); the button
+         that goes nowhere is the mockup's, kept on purpose -->
     <div v-if="design === 1 && isPrime !== true" class="dv-upsell" data-testid="sr-overview-upsell">
       <div class="dv-upsell-icon">
         <!-- icon-gem is not in the runtime icon font, so the diamond is
@@ -1061,95 +1054,6 @@ export default {
         <div v-if="!c3Items.length" class="v2-card ov-empty all">
           <template v-if="!report">{{ t('sr.dashboard.attention.noRunText') }}</template>
           <template v-else>{{ t('sr.dashboard.deadlines.empty') }}</template>
-        </div>
-      </div>
-    </template>
-
-    <!-- ============ C4 · Two Paths ============ -->
-    <template v-else-if="design === 4">
-      <div v-if="hero" class="v4-hero" :class="hero.severity" data-testid="sr-overview-hero">
-        <div class="v4-main">
-          <div class="v4-eyebrow">
-            {{ t('sr.dashboard.attention.hero', { category: categoryText(hero) }) }}
-          </div>
-          <div class="v4-title">{{ itemTitle(hero) }}</div>
-          <div class="v4-meta">
-            <span v-for="w in hero.where" :key="w">
-              <code>{{ w }}</code>
-            </span>
-            <span>{{ severityLabel(hero) }}</span>
-          </div>
-          <div v-if="itemDetail(hero)" class="v4-warn">
-            <div class="v4-warn-label">{{ t('sr.dashboard.ifNotFixed') }}</div>
-            <div class="v4-warn-text">{{ itemDetail(hero) }}</div>
-          </div>
-          <div class="c4-paths">
-            <div class="c4-path">
-              <div class="c4-path-head">{{ t('sr.dashboard.paths.community.title') }}</div>
-              <ol>
-                <li>{{ t('sr.dashboard.paths.community.step1') }}</li>
-                <li>{{ t('sr.dashboard.paths.community.step2') }}</li>
-              </ol>
-            </div>
-            <div class="c4-path prime">
-              <div class="c4-path-head">{{ t('sr.dashboard.paths.prime.title') }}</div>
-              <ol>
-                <li>{{ t('sr.dashboard.paths.prime.step1') }}</li>
-                <li>{{ t('sr.dashboard.paths.prime.step2') }}</li>
-              </ol>
-            </div>
-          </div>
-          <div class="v4-actions">
-            <router-link v-if="hero.lizPrompt" :to="lizLocation(hero)" class="btn dv-btn-primary dv-liz">
-              {{ t('sr.dashboard.fixLiz') }}
-            </router-link>
-            <router-link v-if="hero.toRegistration" :to="registrationLocation" class="btn dv-btn-primary">
-              {{ t('sr.dashboard.register') }}
-            </router-link>
-            <router-link v-if="hero.fromReport" :to="engineLocation(hero)" class="btn role-secondary dv-btn">
-              {{ t('sr.dashboard.viewFinding') }}
-            </router-link>
-            <router-link :to="lizLocation()" class="btn dv-btn dv-btn-prime">
-              {{ t('sr.dashboard.upsell.moveLiz') }}
-            </router-link>
-          </div>
-        </div>
-        <div class="v4-clock" :class="hero.severity">
-          <div class="v4-clock-num" :class="{ word: countdown(hero).word }">{{ countdown(hero).value }}</div>
-          <div class="v4-clock-unit">{{ countdown(hero).unit || whenLabel(hero) }}</div>
-          <div v-if="hero.deadline" class="v4-clock-date">{{ deadlineLabel(hero) }}</div>
-        </div>
-      </div>
-
-      <div v-if="afterHero.length" class="dv-card">
-        <div class="dv-card-head">
-          <h3>{{ t('sr.dashboard.attention.thenThese', { count: afterHero.length }) }}</h3>
-          <span class="dv-small">{{ t('sr.dashboard.attention.thenTheseHint') }}</span>
-        </div>
-        <div v-for="(item, i) in afterHero" :key="item.id" class="v1-row" :class="item.severity">
-          <div class="v1-rank">{{ i + 2 }}</div>
-          <div class="v1-body">
-            <div class="v1-title">{{ itemTitle(item) }}</div>
-            <div class="v1-meta">
-              <span class="ov-pill" :class="item.severity">{{ severityLabel(item) }}</span>
-              <span class="ov-cat">{{ categoryText(item) }}</span>
-              <code v-for="w in item.where" :key="w">{{ w }}</code>
-            </div>
-          </div>
-          <div class="v1-side">
-            <span class="ov-when" :class="item.severity">{{ whenLabel(item) }}</span>
-            <div class="v1-actions">
-              <router-link v-if="item.lizPrompt" :to="lizLocation(item)" class="btn btn-sm dv-btn-primary dv-liz">
-                {{ t('sr.dashboard.fixLiz') }}
-              </router-link>
-              <router-link v-if="item.toRegistration" :to="registrationLocation" class="btn btn-sm dv-btn-primary">
-                {{ t('sr.dashboard.register') }}
-              </router-link>
-              <router-link v-if="item.fromReport" :to="engineLocation(item)" class="btn btn-sm role-secondary">
-                {{ t('sr.dashboard.viewFinding') }}
-              </router-link>
-            </div>
-          </div>
         </div>
       </div>
     </template>
@@ -1871,7 +1775,7 @@ export default {
     }
   }
 
-  // ---- C1 / C4 rows ----
+  // ---- C1 rows ----
   .v1-row {
     display: grid;
     grid-template-columns: 28px minmax(0, 1fr) 170px;
@@ -2274,174 +2178,6 @@ export default {
     }
   }
 
-  // ---- C4 ----
-  .v4-hero {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 190px;
-    gap: 22px;
-    padding: 20px 22px;
-    border-radius: 10px;
-    margin-bottom: 16px;
-    background: linear-gradient(135deg, var(--ov-crit-soft), transparent 60%), var(--box-bg);
-    border: 1px solid var(--ov-crit-soft);
-
-    &.warning {
-      background: linear-gradient(135deg, var(--ov-warn-soft), transparent 60%), var(--box-bg);
-      border-color: var(--ov-warn-soft);
-    }
-
-    &.info {
-      background: var(--box-bg);
-      border-color: var(--ov-line);
-    }
-
-    .v4-eyebrow {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--ov-crit-text);
-    }
-
-    &.warning .v4-eyebrow {
-      color: var(--ov-warn-text);
-    }
-
-    .v4-title {
-      font-size: 22px;
-      font-weight: 700;
-      margin: 6px 0;
-      line-height: 1.25;
-    }
-
-    .v4-meta {
-      font-size: 13px;
-      color: var(--muted);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px 14px;
-      align-items: center;
-    }
-
-    .v4-warn {
-      margin-top: 14px;
-      padding: 12px 14px;
-      border-radius: 8px;
-      background: var(--ov-crit-soft);
-
-      .v4-warn-label {
-        font-size: 12px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--ov-crit-text);
-        margin-bottom: 3px;
-      }
-
-      .v4-warn-text {
-        font-size: 14px;
-        line-height: 1.5;
-      }
-    }
-
-    &.warning .v4-warn {
-      background: var(--ov-warn-soft);
-
-      .v4-warn-label {
-        color: var(--ov-warn-text);
-      }
-    }
-
-    .c4-paths {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-      margin-top: 14px;
-
-      .c4-path {
-        border-radius: 8px;
-        padding: 12px 14px;
-        border: 1px solid var(--ov-line);
-
-        &.prime {
-          border-color: var(--ov-prime);
-          background: var(--ov-prime-soft);
-        }
-
-        .c4-path-head {
-          font-size: 13px;
-          font-weight: 700;
-        }
-
-        &.prime .c4-path-head {
-          color: var(--ov-prime-text);
-        }
-
-        ol {
-          margin: 8px 0;
-          padding-left: 18px;
-          font-size: 12.5px;
-          line-height: 1.7;
-        }
-      }
-    }
-
-    .v4-actions {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-top: 14px;
-
-      .dv-btn,
-      .btn {
-        font-size: 13px;
-      }
-    }
-
-    .v4-clock {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      border-radius: 10px;
-      background: var(--ov-crit-soft);
-      border: 1px solid var(--ov-crit-soft);
-      padding: 16px;
-
-      &.warning {
-        background: var(--ov-warn-soft);
-        border-color: var(--ov-warn-soft);
-      }
-
-      .v4-clock-num {
-        font-size: 56px;
-        font-weight: 700;
-        line-height: 1;
-        color: var(--ov-crit-text);
-
-        &.word {
-          font-size: 26px;
-          text-transform: uppercase;
-        }
-      }
-
-      .v4-clock-unit {
-        font-size: 13px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        margin-top: 4px;
-      }
-
-      .v4-clock-date {
-        font-size: 12px;
-        color: var(--muted);
-        margin-top: 8px;
-      }
-    }
-  }
-
   // ---- See more ----
   .dv-divider {
     display: flex;
@@ -2652,8 +2388,7 @@ export default {
       }
     }
 
-    .c2-grid,
-    .v4-hero {
+    .c2-grid {
       grid-template-columns: 1fr;
     }
 

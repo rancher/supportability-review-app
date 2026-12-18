@@ -90,19 +90,16 @@ sr:
       c1: C1 · Risk + Prime Fix
       c2: C2 · Security Exposure
       c3: C3 · Countdown
-      c4: C4 · Two Paths
     hints:
       c1: Top 5 risks. Each shows what happens if ignored and how Prime fixes it.
       c2: 'Leads with security: the CVE findings of your latest health check.'
       c3: 'Next deadlines, soonest first: every item that carries a date, on one track.'
-      c4: 'One hero problem with two paths: fix it yourself, or move to Prime with Liz.'
     upsell:
       title: "You're on Rancher Community."
       sub: Community ships x.y.0 releases only. Prime adds every maintenance release, 24/7 SLA support and hardened images. Same open source code, switched in place.
       moveLiz: Move to Prime with Liz
       allBenefits: All Prime benefits
     primeFix: Fixed by Prime
-    ifNotFixed: 'If not fixed:'
     remediation: 'Remediation:'
     fixLiz: Ask Liz
     viewFinding: View finding
@@ -111,9 +108,6 @@ sr:
       title: Needs Your Attention
       hintRanked: Top 5 · ranked by impact and urgency
       hintUrgent: Top 5 · most urgent first
-      hero: 'Fix this first · {category}'
-      thenThese: 'Then these {count}'
-      thenTheseHint: Ranked by impact and urgency
       otherFindings: '{count} other findings'
       seeMore: See more
       showLess: Show less
