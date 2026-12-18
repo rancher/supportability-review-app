@@ -16,16 +16,22 @@ const DEFAULT_OBFUSCATE = true;
 // The settings and the run in progress live at module scope, outside the
 // component. A download keeps running when the page is navigated away from
 // (leaving only destroys the component, not the async work), so reopening the
-// page shows the settings it was started with and its progress, and Download
-// stays disabled until the run finishes. A browser reload still resets it.
+// page shows the settings it was started with and its progress, Download stays
+// disabled until the run finishes, and Cancel can stop a run that was started
+// before the page was reopened. A browser reload still resets it.
 const pageState = reactive({
   running: false,
+  cancelling: false,
   clusterId: null,
   nodeName: null,
   days: DEFAULT_DAYS,
   obfuscate: DEFAULT_OBFUSCATE,
   runs: []
 });
+
+// Not part of the reactive state: the page only needs to know running /
+// cancelling, and abort() works without being tracked.
+let controller = null;
 
 function isReady(node) {
   return (node.status?.conditions || []).some((c) => c.type === 'Ready' && c.status === 'True');
@@ -295,6 +301,8 @@ export default {
 
       pageState.days = days;
       pageState.running = true;
+      pageState.cancelling = false;
+      controller = new AbortController();
       pageState.runs = nodes.map((node) => ({
         node: node.metadata.name,
         scopeLabel: this.t(scopeLabelKeys[scopeFor(node)]),
@@ -313,6 +321,7 @@ export default {
               notify,
               obfuscate,
               scope: scopeFor(node),
+              signal: controller.signal,
               onProgress: (p) => {
                 pageState.runs[i] = { ...pageState.runs[i], ...p };
               }
@@ -321,7 +330,23 @@ export default {
         );
       } finally {
         pageState.running = false;
+        pageState.cancelling = false;
+        controller = null;
       }
+    },
+
+    // Stops every run of the current download: each collect notices the abort
+    // between its steps, and its cleanup deletes the collector pod, which also
+    // ends the collection script on the node. Nothing is downloaded. The rows
+    // settle as cancelled (or stay success where the bundle already arrived),
+    // and running clears when the last collect finishes its cleanup.
+    cancel() {
+      if (!pageState.running || pageState.cancelling) {
+        return;
+      }
+
+      pageState.cancelling = true;
+      controller?.abort();
     }
   }
 };
@@ -404,7 +429,8 @@ export default {
               <span>
                 <i v-if="run.state === 'running'" class="icon icon-spinner icon-spin text-info" />
                 <i v-else-if="run.state === 'success'" class="icon icon-checkmark text-success" />
-                <i v-else class="icon icon-error text-error" />
+                <i v-else-if="run.state === 'error'" class="icon icon-error text-error" />
+                <i v-else class="icon icon-x text-muted" />
                 <strong>{{ run.node }}</strong>
                 <span class="scope-tag">{{ run.scopeLabel }}</span>
               </span>
@@ -423,6 +449,16 @@ export default {
         <div class="buttons">
           <button type="button" class="btn role-secondary" :disabled="pageState.running" @click="reset">
             {{ t('sr.logDownloads.reset') }}
+          </button>
+          <button
+            v-if="pageState.running"
+            type="button"
+            class="btn btn-cancel"
+            :disabled="pageState.cancelling"
+            data-testid="sr-log-downloads-cancel"
+            @click="cancel">
+            <i v-if="pageState.cancelling" class="icon icon-spinner icon-spin" />
+            {{ t(pageState.cancelling ? 'sr.logDownloads.cancelling' : 'sr.logDownloads.cancel') }}
           </button>
           <button
             type="button"
@@ -586,6 +622,10 @@ $wizard-width: 780px;
     &.error {
       background-color: var(--error);
     }
+
+    &.cancelled {
+      background-color: var(--muted);
+    }
   }
 }
 
@@ -608,6 +648,26 @@ $wizard-width: 780px;
   .buttons {
     display: flex;
     gap: 10px;
+
+    // role-primary is Rancher green, so the cancel button takes the theme's
+    // blue --info instead (an explicit stop, not the main action)
+    .btn-cancel {
+      background-color: var(--info);
+      color: var(--info-text, var(--lightest));
+
+      &:hover,
+      &:focus,
+      &.focused {
+        color: var(--info-text, var(--lightest));
+        filter: brightness(0.9);
+      }
+
+      &:disabled {
+        background-color: var(--info);
+        color: var(--info-text, var(--lightest));
+        opacity: 0.5;
+      }
+    }
   }
 }
 </style>

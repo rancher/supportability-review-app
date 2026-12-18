@@ -36,6 +36,25 @@ const SCOPE_FLAGS: Record<CollectorScope, string> = {
   node: ' -N'
 };
 
+// Thrown internally when a run is cancelled, so the collect can tell a
+// cancellation apart from a real failure (and skip the completed/success path).
+export class BundleCancelledError extends Error {
+  constructor() {
+    super('cancelled');
+    this.name = 'BundleCancelledError';
+  }
+}
+
+export function isBundleCancelled(err: any): boolean {
+  return err instanceof BundleCancelledError || err?.name === 'BundleCancelledError';
+}
+
+function checkCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new BundleCancelledError();
+  }
+}
+
 function logCollectorPodSpec(
   nodeName: string,
   podName: string,
@@ -132,7 +151,13 @@ async function fetchPodLog(model: any, pod: any): Promise<string> {
   return typeof res?.data === 'string' ? res.data : '';
 }
 
-async function waitForTarball(model: any, url: string, pod: any, timeoutMs = 900000): Promise<string | null> {
+async function waitForTarball(
+  model: any,
+  url: string,
+  pod: any,
+  timeoutMs = 900000,
+  signal?: AbortSignal
+): Promise<string | null> {
   const start = Date.now();
   let seen = 0;
   let consecutiveLogFailures = 0;
@@ -141,6 +166,8 @@ async function waitForTarball(model: any, url: string, pod: any, timeoutMs = 900
   const MAX_CONSECUTIVE_STATUS_FAILURES = 5;
 
   while (Date.now() - start < timeoutMs) {
+    // checked first, so an in-flight cancel wins over a fetch error it causes
+    checkCancelled(signal);
     let log = '';
     try {
       log = await fetchPodLog(model, pod);
@@ -193,8 +220,12 @@ async function waitForTarball(model: any, url: string, pod: any, timeoutMs = 900
   return null;
 }
 
-function execCollect(pod: any, command: string[]): Promise<Blob> {
+function execCollect(pod: any, command: string[], signal?: AbortSignal): Promise<Blob> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new BundleCancelledError());
+      return;
+    }
     const base = pod?.links?.view;
     if (!base) {
       reject(new Error('pod has no exec (links.view) endpoint'));
@@ -241,10 +272,47 @@ function execCollect(pod: any, command: string[]): Promise<Blob> {
         console.log('[SR][collector:status]', base64Decode(payload));
       }
     });
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      fn();
+    };
+
     socket.addEventListener(EVENT_DISCONNECTED, () => {
-      resolve(new Blob(parts, { type: 'application/gzip' }));
+      // A cancel closes the socket through the abort listener below; the same
+      // event also fires when cat exits on its own, so tell the two apart here
+      // — resolving a truncated Blob on cancel would save a broken tarball.
+      if (signal?.aborted) {
+        finish(() => reject(new BundleCancelledError()));
+      } else {
+        finish(() => resolve(new Blob(parts, { type: 'application/gzip' })));
+      }
     });
-    socket.addEventListener(EVENT_CONNECT_ERROR, (e: any) => reject(e));
+    socket.addEventListener(EVENT_CONNECT_ERROR, (e: any) => {
+      if (signal?.aborted) {
+        finish(() => reject(new BundleCancelledError()));
+      } else {
+        finish(() => reject(e));
+      }
+    });
+
+    if (signal) {
+      signal.addEventListener(
+        'abort',
+        () => {
+          // Closing the exec stream also kills the `cat` on the node; the pod
+          // deletion in the collect's finally stops the collector itself.
+          // The no-op callback only satisfies disconnect()'s typed signature;
+          // disconnecting is what closes the stream.
+          finish(() => reject(new BundleCancelledError()));
+          socket.disconnect(() => {});
+        },
+        { once: true }
+      );
+    }
 
     socket.connect();
   });
@@ -325,9 +393,26 @@ async function failTask(model: any, id: string, title: string, message: string):
   await removeAddTask(model, false, id, title, message);
 }
 
-async function waitForPodRunning(model: any, url: string, timeoutMs = 120000): Promise<any> {
+// A cancel is not an error, so it lands as a plain info notification instead
+// of the red one failTask would show.
+async function cancelTask(model: any, id: string, title: string, message: string): Promise<void> {
+  await model.$dispatch('notifications/remove', id, { root: true });
+  await model.$dispatch(
+    'notifications/add',
+    { id, title, message, level: NotificationLevel.Info },
+    { root: true }
+  );
+}
+
+async function waitForPodRunning(
+  model: any,
+  url: string,
+  timeoutMs = 120000,
+  signal?: AbortSignal
+): Promise<any> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    checkCancelled(signal);
     // null (404) until the Pod is registered by the API — keep polling
     const pod = await getPod(model, url);
     if (pod?.status?.phase === 'Running') {
@@ -338,12 +423,14 @@ async function waitForPodRunning(model: any, url: string, timeoutMs = 120000): P
   return null;
 }
 
-export type BundleProgressState = 'running' | 'success' | 'error';
+export type BundleProgressState = 'running' | 'success' | 'error' | 'cancelled';
 
 export interface BundleProgress {
   state: BundleProgressState;
   message: string;
-  progress: number;
+  // Omitted to keep the progress the last report set (a cancel stops where it
+  // stopped, instead of pretending the bar reached an end)
+  progress?: number;
   filename?: string;
 }
 
@@ -357,6 +444,9 @@ export interface CollectBundleOptions {
   obfuscate?: boolean;
   // Pass -C / -N to limit what the collector gathers on this node (see CollectorScope)
   scope?: CollectorScope;
+  // Aborting stops the run between phases, and the collector pod is deleted
+  // either way, so the collection on the node stops too. No download happens.
+  signal?: AbortSignal;
 }
 
 // Collects a support bundle from one node of `cluster` (a management.cattle.io.cluster
@@ -370,7 +460,7 @@ export async function collectNodeBundle(
   imageRegistry: string,
   opts: CollectBundleOptions = {}
 ): Promise<void> {
-  const { notify = true, onProgress, obfuscate = false, scope = 'both' } = opts;
+  const { notify = true, onProgress, obfuscate = false, scope = 'both', signal } = opts;
   const podName = `log-collector-${nodeName}-${Math.random().toString(36).slice(2, 7)}`;
   const podId = `${LOG_COLLECTOR_NAMESPACE}/${podName}`;
   const title = t(ctx, 'sr.supportBundle.taskTitle', { node: nodeName });
@@ -395,21 +485,21 @@ export async function collectNodeBundle(
     created = true;
 
     await report(t(ctx, 'sr.supportBundle.phaseStartingPod'), PHASE_PROGRESS.startingPod);
-    const pod = await waitForPodRunning(ctx, url);
+    const pod = await waitForPodRunning(ctx, url, 120000, signal);
     if (!pod) {
       throw new Error(`Pod did not reach Running state in time: ${podId}`);
     }
 
     console.log(`[SR] collecting; waiting for the tarball path in the pod log for node ${nodeName}...`);
     await report(t(ctx, 'sr.supportBundle.phaseCollecting'), PHASE_PROGRESS.collecting);
-    const tarballPath = await waitForTarball(ctx, url, pod);
+    const tarballPath = await waitForTarball(ctx, url, pod, 900000, signal);
     if (!tarballPath) {
       throw new Error(`Collector did not report a tarball in time for node ${nodeName}`);
     }
 
     console.log(`[SR] downloading tarball from pod for node ${nodeName}:`, tarballPath);
     await report(t(ctx, 'sr.supportBundle.phaseDownloading'), PHASE_PROGRESS.downloading);
-    const data = await execCollect(pod, ['cat', tarballPath]);
+    const data = await execCollect(pod, ['cat', tarballPath], signal);
     const filename = buildFilename(tarballPath, nodeName);
     downloadBlob(data, filename);
     console.log(`[SR] downloaded ${filename} (${data.size} bytes)`);
@@ -420,11 +510,20 @@ export async function collectNodeBundle(
       await completeTask(ctx, podName, title, message);
     }
   } catch (err: any) {
-    console.error(`[SR] support bundle collection failed for node ${nodeName}:`, err);
-    const message = t(ctx, 'sr.supportBundle.failed', { error: err?.message || String(err) });
-    onProgress?.({ state: 'error', message, progress: 100 });
-    if (notify) {
-      await failTask(ctx, podName, title, message);
+    if (isBundleCancelled(err)) {
+      console.log(`[SR] support bundle collection cancelled for node ${nodeName}`);
+      const message = t(ctx, 'sr.supportBundle.cancelled');
+      onProgress?.({ state: 'cancelled', message });
+      if (notify) {
+        await cancelTask(ctx, podName, title, message);
+      }
+    } else {
+      console.error(`[SR] support bundle collection failed for node ${nodeName}:`, err);
+      const message = t(ctx, 'sr.supportBundle.failed', { error: err?.message || String(err) });
+      onProgress?.({ state: 'error', message, progress: 100 });
+      if (notify) {
+        await failTask(ctx, podName, title, message);
+      }
     }
   } finally {
     if (created) {
