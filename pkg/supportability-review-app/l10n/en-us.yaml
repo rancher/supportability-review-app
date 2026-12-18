@@ -74,6 +74,7 @@ sr:
     phaseDownloading: Downloading bundle
     completed: 'Downloaded { filename }'
     failed: 'Failed: { error }'
+    cancelled: Cancelled, no bundle downloaded
   clusterSummary:
     title: Manager & Cluster Summary
     refresh: Refresh
@@ -236,6 +237,8 @@ sr:
     roleWorker: Worker
     target: 'Target: { cluster } / { node }'
     reset: Reset
+    cancel: Cancel
+    cancelling: Cancelling…
     download: Download
     obfuscateLabel: Obfuscate IP address
     scopeCluster: cluster info
