@@ -6,7 +6,12 @@ import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import { Checkbox } from '@components/Form/Checkbox';
 import { Banner } from '@components/Banner';
-import { collectNodeBundle, getConfiguredRegistry, hasNotificationCenter, storeContext } from '../utils/support-bundle';
+import {
+  collectNodeBundles,
+  getLogDownloadsSettings,
+  hasNotificationCenter,
+  storeContext
+} from '../utils/support-bundle';
 
 const ALL_NODES = '__all__';
 const DEFAULT_DAYS = 7;
@@ -183,7 +188,10 @@ export default {
     },
 
     finished() {
-      return pageState.runs.length > 0 && pageState.runs.every((r) => r.state !== 'running');
+      return (
+        pageState.runs.length > 0 &&
+        pageState.runs.every((r) => r.state === 'success' || r.state === 'error' || r.state === 'cancelled')
+      );
     },
 
     canDownload() {
@@ -313,20 +321,23 @@ export default {
       }));
 
       try {
-        const registry = await getConfiguredRegistry(ctx);
+        const { registry, concurrency } = await getLogDownloadsSettings(ctx);
 
-        await Promise.all(
-          nodes.map((node, i) =>
-            collectNodeBundle(ctx, cluster, node.metadata.name, days, registry, {
-              notify,
-              obfuscate,
-              scope: scopeFor(node),
-              signal: controller.signal,
-              onProgress: (p) => {
-                pageState.runs[i] = { ...pageState.runs[i], ...p };
-              }
-            })
-          )
+        await collectNodeBundles(
+          ctx,
+          cluster,
+          nodes.map((node) => ({ nodeName: node.metadata.name, scope: scopeFor(node) })),
+          days,
+          registry,
+          {
+            notify,
+            obfuscate,
+            signal: controller.signal,
+            concurrency,
+            onProgress: (i, p) => {
+              pageState.runs[i] = { ...pageState.runs[i], ...p };
+            }
+          }
         );
       } finally {
         pageState.running = false;
@@ -428,6 +439,7 @@ export default {
             <div class="status-title">
               <span>
                 <i v-if="run.state === 'running'" class="icon icon-spinner icon-spin text-info" />
+                <i v-else-if="run.state === 'queued'" class="icon icon-pause text-muted" />
                 <i v-else-if="run.state === 'success'" class="icon icon-checkmark text-success" />
                 <i v-else-if="run.state === 'error'" class="icon icon-error text-error" />
                 <i v-else class="icon icon-x text-muted" />
