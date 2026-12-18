@@ -21,6 +21,12 @@ const BUNDLE_MOUNT_PATH = `${HOST_MOUNT_PATH}${BUNDLE_HOST_PATH}`;
 
 const BLOB_FOLD_BYTES = 64 * 1024 * 1024;
 
+// Max nodes downloading their bundles at the same time in one Log Downloads
+// run. Collection itself runs on all nodes in parallel; this limits only the
+// download streams. The operator chart value logDownloads.concurrency overrides
+// it.
+export const DEFAULT_LOG_DOWNLOADS_CONCURRENCY = 2;
+
 // What the collector script should gather on the node:
 // - 'cluster': cluster information only (-C): k8s objects, pod logs via the
 //   kube-apiserver, Rancher CRDs. Only meaningful once per cluster, on a
@@ -103,28 +109,52 @@ function logCollectorPodSpec(
   };
 }
 
-export async function getConfiguredRegistry(model: any): Promise<string> {
+async function getOperatorApp(model: any): Promise<any | null> {
+  const apps = await model.$dispatch('management/findAll', { type: CATALOG.APP, opt: { force: true } }, { root: true });
+  const app = apps?.find((item: any) => item.id.includes(SR_CHARTS.OPERATOR) && !item.id.includes(SR_CHARTS.CRD));
+
+  if (!app) {
+    return null;
+  }
+
+  await app.fetchValues(true);
+
+  return app;
+}
+
+function parseConcurrency(raw: any): number {
+  const concurrency = Math.floor(Number(raw));
+
+  return Number.isFinite(concurrency) && concurrency >= 1 ? concurrency : DEFAULT_LOG_DOWNLOADS_CONCURRENCY;
+}
+
+export interface LogDownloadsSettings {
+  registry: string;
+  concurrency: number;
+}
+
+// Registry and node-download concurrency, read from the operator chart's values
+// (user values win over the chart defaults). `concurrency` comes from
+// logDownloads.concurrency: the chart's default is 2, and 2 is also the fallback
+// when the chart carries no such value.
+export async function getLogDownloadsSettings(model: any): Promise<LogDownloadsSettings> {
   try {
-    const apps = await model.$dispatch(
-      'management/findAll',
-      { type: CATALOG.APP, opt: { force: true } },
-      { root: true }
-    );
-    const app = apps?.find((item: any) => item.id.includes(SR_CHARTS.OPERATOR) && !item.id.includes(SR_CHARTS.CRD));
+    const app = await getOperatorApp(model);
 
     if (!app) {
-      return '';
+      return { registry: '', concurrency: DEFAULT_LOG_DOWNLOADS_CONCURRENCY };
     }
 
-    await app.fetchValues(true);
-    const values = app.values || {};
-    const registry = values.global?.cattle?.systemDefaultRegistry || values.global?.systemDefaultRegistry || '';
+    const userValues = app.values || {};
+    const chartValues = app.chartValues || {};
+    const registry = userValues.global?.cattle?.systemDefaultRegistry || userValues.global?.systemDefaultRegistry || '';
+    const raw = userValues.logDownloads?.concurrency ?? chartValues.logDownloads?.concurrency;
 
-    return registry;
+    return { registry, concurrency: parseConcurrency(raw) };
   } catch (err) {
-    console.error('[SR] registry lookup failed:', err);
+    console.error('[SR] log downloads settings lookup failed:', err);
 
-    return '';
+    return { registry: '', concurrency: DEFAULT_LOG_DOWNLOADS_CONCURRENCY };
   }
 }
 
@@ -414,7 +444,7 @@ async function waitForPodRunning(model: any, url: string, timeoutMs = 120000, si
   return null;
 }
 
-export type BundleProgressState = 'running' | 'success' | 'error' | 'cancelled';
+export type BundleProgressState = 'queued' | 'running' | 'success' | 'error' | 'cancelled';
 
 export interface BundleProgress {
   state: BundleProgressState;
@@ -423,6 +453,118 @@ export interface BundleProgress {
   // stopped, instead of pretending the bar reached an end)
   progress?: number;
   filename?: string;
+}
+
+export interface DownloadSlotGate {
+  // Resolves to the release function for one download slot: call it when the
+  // download stream is done. Rejects with BundleCancelledError if the signal
+  // aborts while waiting for a slot. `label` only names the node in the log.
+  // eslint-disable-next-line no-unused-vars
+  acquire(signal?: AbortSignal, onQueued?: () => Promise<void>, label?: string): Promise<() => void>;
+}
+
+interface DownloadSlotWaiter {
+  signal?: AbortSignal;
+  label?: string;
+  onAbort?: () => void;
+  // eslint-disable-next-line no-unused-vars
+  resolve: (release: () => void) => void;
+  // eslint-disable-next-line no-unused-vars
+  reject: (err: any) => void;
+}
+
+// Limits how many bundle downloads stream at the same time. Waiters queue FIFO
+// and are dropped when their signal aborts, so a cancel never waits for an
+// active download to finish. `onQueued` is called only when the acquire has to
+// wait for a slot, so the caller can report the queued phase before blocking.
+export function createDownloadGate(slots: number): DownloadSlotGate {
+  const waiters: DownloadSlotWaiter[] = [];
+  let active = 0;
+
+  const log = (label: string | undefined, message: string): void => {
+    console.log(`[SR][download-gate] ${new Date().toISOString()} ${label || 'node'}: ${message}`);
+  };
+
+  const makeRelease = (label?: string): (() => void) => {
+    let released = false;
+
+    return () => {
+      if (released) {
+        return;
+      }
+
+      released = true;
+      active--;
+      log(label, `released slot (active ${active}/${slots})`);
+      drain();
+    };
+  };
+
+  function drain(): void {
+    while (active < slots && waiters.length > 0) {
+      const waiter = waiters.shift() as DownloadSlotWaiter;
+
+      if (waiter.onAbort) {
+        waiter.signal?.removeEventListener('abort', waiter.onAbort);
+      }
+
+      if (waiter.signal?.aborted) {
+        waiter.reject(new BundleCancelledError());
+        continue;
+      }
+
+      active++;
+      log(waiter.label, `acquired slot after queue wait (active ${active}/${slots})`);
+      waiter.resolve(makeRelease(waiter.label));
+    }
+  }
+
+  return {
+    async acquire(signal?: AbortSignal, onQueued?: () => Promise<void>, label?: string): Promise<() => void> {
+      if (signal?.aborted) {
+        throw new BundleCancelledError();
+      }
+
+      if (active < slots) {
+        active++;
+        log(label, `acquired slot (active ${active}/${slots})`);
+
+        return makeRelease(label);
+      }
+
+      log(label, `queued (active ${active}/${slots})`);
+
+      await onQueued?.();
+
+      if (signal?.aborted) {
+        throw new BundleCancelledError();
+      }
+
+      if (active < slots) {
+        active++;
+        log(label, `acquired slot after queue wait (active ${active}/${slots})`);
+
+        return makeRelease(label);
+      }
+
+      return new Promise((resolve, reject) => {
+        const waiter: DownloadSlotWaiter = { signal, label, resolve, reject };
+        const onAbort = () => {
+          const index = waiters.indexOf(waiter);
+
+          if (index >= 0) {
+            waiters.splice(index, 1);
+          }
+
+          reject(new BundleCancelledError());
+        };
+
+        waiter.onAbort = onAbort;
+        signal?.addEventListener('abort', onAbort, { once: true });
+        waiters.push(waiter);
+      });
+    }
+  };
 }
 
 export interface CollectBundleOptions {
@@ -438,6 +580,9 @@ export interface CollectBundleOptions {
   // Aborting stops the run between phases, and the collector pod is deleted
   // either way, so the collection on the node stops too. No download happens.
   signal?: AbortSignal;
+  // Limits how many bundle downloads stream at once across nodes. Collection
+  // itself is not limited; waits for a slot report 'queued' in the meantime.
+  downloadGate?: DownloadSlotGate;
 }
 
 // Collects a support bundle from one node of `cluster` (a management.cattle.io.cluster
@@ -451,7 +596,7 @@ export async function collectNodeBundle(
   imageRegistry: string,
   opts: CollectBundleOptions = {}
 ): Promise<void> {
-  const { notify = true, onProgress, obfuscate = false, scope = 'both', signal } = opts;
+  const { notify = true, onProgress, obfuscate = false, scope = 'both', signal, downloadGate } = opts;
   const podName = `log-collector-${nodeName}-${Math.random().toString(36).slice(2, 7)}`;
   const podId = `${LOG_COLLECTOR_NAMESPACE}/${podName}`;
   const title = t(ctx, 'sr.supportBundle.taskTitle', { node: nodeName });
@@ -465,9 +610,20 @@ export async function collectNodeBundle(
     }
   };
 
+  // A node waiting for a download slot is queued: the row shows the queued
+  // state, and the Notification Center task keeps the collecting progress with
+  // the queued message.
+  const reportQueued = async (message: string, progress: number): Promise<void> => {
+    onProgress?.({ state: 'queued', message, progress });
+    if (notify) {
+      await updateTask(ctx, podName, message, progress);
+    }
+  };
+
   await report(t(ctx, 'sr.supportBundle.phaseStarting'), PHASE_PROGRESS.starting, true);
 
   try {
+    checkCancelled(signal);
     console.log(`[SR] creating log collector pod ${podId} on node ${nodeName} (cluster ${cluster?.id})`);
     await cluster.doAction('apply', {
       yaml: jsyaml.dump(logCollectorPodSpec(nodeName, podName, logDays, imageRegistry, obfuscate, scope)),
@@ -489,16 +645,37 @@ export async function collectNodeBundle(
     }
 
     console.log(`[SR] downloading tarball from pod for node ${nodeName}:`, tarballPath);
-    await report(t(ctx, 'sr.supportBundle.phaseDownloading'), PHASE_PROGRESS.downloading);
-    const data = await execCollect(pod, ['cat', tarballPath], signal);
-    const filename = buildFilename(tarballPath, nodeName);
-    downloadBlob(data, filename);
-    console.log(`[SR] downloaded ${filename} (${data.size} bytes)`);
 
-    const message = t(ctx, 'sr.supportBundle.completed', { filename });
-    onProgress?.({ state: 'success', message, progress: 100, filename });
-    if (notify) {
-      await completeTask(ctx, podName, title, message);
+    let releaseDownloadSlot: (() => void) | undefined;
+
+    try {
+      if (downloadGate) {
+        releaseDownloadSlot = await downloadGate.acquire(
+          signal,
+          async () => {
+            console.log(`[SR] waiting for a download slot for node ${nodeName}...`);
+            await reportQueued(t(ctx, 'sr.supportBundle.phaseQueued'), PHASE_PROGRESS.collecting);
+          },
+          nodeName
+        );
+      }
+
+      await report(t(ctx, 'sr.supportBundle.phaseDownloading'), PHASE_PROGRESS.downloading);
+      const data = await execCollect(pod, ['cat', tarballPath], signal);
+      releaseDownloadSlot?.();
+      releaseDownloadSlot = undefined;
+
+      const filename = buildFilename(tarballPath, nodeName);
+      downloadBlob(data, filename);
+      console.log(`[SR] downloaded ${filename} (${data.size} bytes)`);
+
+      const message = t(ctx, 'sr.supportBundle.completed', { filename });
+      onProgress?.({ state: 'success', message, progress: 100, filename });
+      if (notify) {
+        await completeTask(ctx, podName, title, message);
+      }
+    } finally {
+      releaseDownloadSlot?.();
     }
   } catch (err: any) {
     if (isBundleCancelled(err)) {
@@ -526,6 +703,59 @@ export async function collectNodeBundle(
       }
     }
   }
+}
+
+export interface NodeBundleTarget {
+  nodeName: string;
+  scope: CollectorScope;
+}
+
+export interface CollectNodeBundlesOptions {
+  // Show progress in the Rancher Notification Center (Rancher 2.12+)
+  notify?: boolean;
+  // Pass -o to the collector to obfuscate IP addresses in the bundle
+  obfuscate?: boolean;
+  // Aborting stops every node between phases; collector pods are deleted
+  // either way, so collection on the nodes stops too. No download happens.
+  signal?: AbortSignal;
+  // Max nodes downloading their bundles at the same time. Collection itself
+  // runs on all nodes in parallel. Defaults to DEFAULT_LOG_DOWNLOADS_CONCURRENCY.
+  concurrency?: number;
+  // Called for every phase change of a node, with its index in targets. A node
+  // waiting for a download slot reports 'queued' first, after its collection has
+  // finished.
+  // eslint-disable-next-line no-unused-vars
+  onProgress?: (index: number, progress: BundleProgress) => void;
+}
+
+// Collects bundles for several nodes of `cluster`. Collection on every node
+// runs concurrently; only the bundle downloads (their exec streams) are limited
+// to `concurrency` at a time, and nodes waiting for a download slot report
+// 'queued' until one frees up. The queue wait sits outside the collector's own
+// timeout, which starts when the node's pod is created.
+export async function collectNodeBundles(
+  ctx: any,
+  cluster: any,
+  targets: NodeBundleTarget[],
+  logDays: number,
+  imageRegistry: string,
+  opts: CollectNodeBundlesOptions = {}
+): Promise<void> {
+  const { notify = true, obfuscate = false, signal, concurrency, onProgress } = opts;
+  const downloadGate = createDownloadGate(parseConcurrency(concurrency));
+
+  await Promise.all(
+    targets.map((target, index) =>
+      collectNodeBundle(ctx, cluster, target.nodeName, logDays, imageRegistry, {
+        notify,
+        obfuscate,
+        scope: target.scope,
+        signal,
+        downloadGate,
+        onProgress: (p) => onProgress?.(index, p)
+      })
+    )
+  );
 }
 
 // Adapts the root Vuex store to the $dispatch/$rootGetters interface the

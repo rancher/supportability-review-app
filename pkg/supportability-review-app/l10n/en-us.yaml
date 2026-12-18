@@ -68,6 +68,7 @@ sr:
   supportBundle:
     daysLabel: Collect logs from the last N days
     taskTitle: 'Support Bundle: { node }'
+    phaseQueued: Queued, waiting for a download slot
     phaseStarting: Starting collector pod
     phaseStartingPod: Waiting for collector pod to start
     phaseCollecting: Collecting logs
