@@ -29,13 +29,23 @@ export const SCHEDULE_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thurs
 // The namespace sonobuoy runs in when nothing else is set.
 export const DEFAULT_SONOBUOY_NAMESPACE = 'sonobuoy';
 
-// The chat backend's two settings (§6.8 of the chat API design): an unset key
-// means the Ollama the operator's chart deploys and the model of its image.
-// These mirror the constants in pkg/chatbackend/config.go of the operator, and
-// the chat UI compares healthz' endpoint against DEFAULT_AI_OLLAMA_URL to tell
-// the user a non-default (possibly external) endpoint is in use (§5.1, §7).
-export const DEFAULT_AI_OLLAMA_URL = 'http://sr-chat-ollama:11434';
+// The chat's two settings (§6.8 of the chat API design): an unset key means
+// the Ollama the operator's chart deploys and the model of its image. The
+// Extension calls Ollama from the browser through this cluster's Rancher
+// service proxy, so the default endpoint is the proxy path of sr-chat-ollama;
+// the chat UI compares a configured endpoint against DEFAULT_AI_OLLAMA_URL to
+// tell the user a non-default endpoint is in use (§5.1, §7).
+export const DEFAULT_AI_OLLAMA_URL =
+  '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-chat-ollama:11434/proxy';
 export const DEFAULT_AI_MODEL = 'gemma-4-e4b-it';
+
+// Trim an endpoint setting and drop trailing slashes so path joins do not
+// double up; an unset value is the default endpoint.
+export function normalizeOllamaEndpoint(value?: string): string {
+  const endpoint = String(value ?? '').trim() || DEFAULT_AI_OLLAMA_URL;
+
+  return endpoint.replace(/\/+$/, '');
+}
 
 // A corev1.Toleration, as the Tolerations component builds them.
 export type Toleration = {
@@ -70,7 +80,7 @@ export type HealthSettings = {
   enablePrivileged: boolean;
   /** Obfuscate customer data in the collected bundle */
   enableDataObfuscation: boolean;
-  /** The OpenAI-compatible endpoint questions and digests are sent to; the default when unset */
+  /** The OpenAI-compatible endpoint the browser sends questions and digests to; the default when unset */
   aiOllamaUrl: string;
   /** The model the chat asks; the default when unset */
   aiModel: string;

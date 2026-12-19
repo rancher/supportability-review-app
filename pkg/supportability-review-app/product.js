@@ -110,8 +110,8 @@ export function init($extension, store) {
   });
 
   // the Liz chat page, listed below Log Downloads. It shows the chat backend's
-  // healthz state and the digest evidence of a run; sending questions needs the
-  // backend's /ask, which comes in the next step.
+  // digest evidence and store health, probes Ollama from the browser, and sends
+  // questions straight to the Ollama endpoint.
   virtualType({
     labelKey: 'sr.menuLabels.liz',
     label: 'Liz (100% Local)',
