@@ -87,7 +87,7 @@ export default {
   async fetch() {
     const clusters = await this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER });
 
-    this.clusters = (clusters || []).filter((c) => c.isReady);
+    this.clusters = (clusters || []).filter((c) => c.state === 'active');
 
     if (pageState.running) {
       // Reopened while a download started before leaving the page is still
