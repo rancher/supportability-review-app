@@ -1,25 +1,50 @@
-// The chat backend API (§5 of the chat backend API design): the read side is the
-// healthz banner state and the digest an answer is grounded in; the write side is
-// POST /ask and the answer streams. Requests stay under the 64 KiB body cap and
-// the 4 KiB question cap of §4, which is the UI's guard too (§5.2).
+// The digest reads and Ollama transport of the Liz chat: chat-backend extracts
+// a digest from the bundle files; the Extension builds the prompt from it and
+// calls Ollama from the browser through the Rancher service proxy, using the
+// browser session cookie. The digest reads stay on chat-backend under
+// CHAT_BACKEND_URL.
 
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
+import { normalizeOllamaEndpoint } from './health-settings';
 
-// The §5.2 history caps. The backend trims what exceeds them and reports the cut
-// in meta.truncated; mirroring them here keeps the conversation this UI shows
-// equal to the prompt the model sees.
+// The §5.2 history caps. The prompt trims the conversation to these limits and
+// reports the cut in meta.truncated.
 export const HISTORY_MAX_TURNS = 8;
 export const HISTORY_MAX_BYTES = 16 * 1024;
 
+// §6.2 prompt budget and §6.5 request options.
+const PROMPT_BUDGET_TOKENS = 8 * 1024;
+const TOKEN_RUNES = 4;
+const NUM_CTX_TOKENS = 16384;
+const LLM_TIMEOUT_MS = 5 * 60 * 1000;
+const OLLAMA_PROBE_TIMEOUT_MS = 5 * 1000;
+
+// §6.3 system prompt. The answer language is English for every question
+// (decided 2026-12-14); the refusal sentence is quoted in the same language the
+// model is told to answer in.
+const SYSTEM_PROMPT =
+  'Answer using only the facts in the digest. ' +
+  'When the digest gives no basis, say "I cannot determine from the detected errors". ' +
+  'Cite errors with their E<id> and failed checks with their checkId. Answer in English.';
+
 export type ChatHistoryTurn = { role: 'user' | 'assistant'; content: string };
+export type OllamaChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+
+export type OllamaChatRequest = {
+  model: string;
+  messages: OllamaChatMessage[];
+  stream: boolean;
+  temperature: number;
+  options: { num_ctx: number };
+};
 
 // A conversation message as the Liz page keeps it. While an answer streams, the
-// assistant message carries its state: the last stage (§5.3), the meta once it
-// has arrived, and an error code or null.
+// assistant message carries its state: the last stage, the meta once it has
+// arrived, and an error code or null.
 export type ChatMessage = {
   role: 'user' | 'assistant';
   content: string;
-  // The run a question was asked against (§5.2); it is what lets the page keep
+  // The run a question was asked against; it is what lets the page keep
   // showing a run as deleted instead of silently moving to its successor
   run?: string;
   streaming?: boolean;
@@ -28,20 +53,24 @@ export type ChatMessage = {
   error?: string | null;
 };
 
-// The conversation, and the answer streams writing into it, at module scope.
-// The Liz page is a route: navigating to the Engine page and back unmounts
-// the component, and a data() conversation died with it. This is still only
-// the browser's own copy (§5.2: the backend stays stateless about
-// conversations) — it survives page changes inside the SPA and goes away
+// The conversation and the active answer requests, at module scope. The Liz
+// page is a route: navigating to the Engine page and back unmounts the
+// component, and a data() conversation died with it. This is still only the
+// browser's own copy — it survives page changes inside the SPA and goes away
 // with a reload or logout, which is the privacy line: nothing is written to
-// storage, nothing leaves the browser except the history of the ask request.
+// storage, nothing leaves the browser except the question/history/digest sent
+// to the Ollama endpoint.
 export const conversation: ChatMessage[] = [];
 
-// Deliberately outside reactive data as it was before (§5.3: proxies around
-// an EventSource break its internals). A stream outlives the page that
-// started it, and its handlers write into the shared conversation, so the
-// page that comes back sees the answer still streaming.
-export const answerSources: EventSource[] = [];
+// The abort controllers of the answers currently streaming; Reset aborts them.
+export const answerControllers: AbortController[] = [];
+
+export function cancelActiveAnswers(): void {
+  for (const controller of answerControllers) {
+    controller.abort();
+  }
+  answerControllers.splice(0);
+}
 
 export type ChatAnswerMeta = {
   cited: string[];
@@ -52,109 +81,60 @@ export type ChatAnswerMeta = {
   clusters: string[];
 };
 
-export type ChatAnswerStage = { stage: string };
-export type ChatAnswerDelta = { text: string };
-export type ChatAnswerDone = { finishReason: string };
-export type ChatAnswerError = { code: string; message: string };
+// A coded failure of the answer pipeline; the codes are the UI's translation
+// keys (§5.3).
+export class ChatError extends Error {
+  code: string;
 
-// askFailure carries the §5.2 synchronous validation status (400 / 413 / 422) so
-// the page can tell a rejected question from a lost stream. Everything the
-// backend decides after accepting the question — an uncollected run, a digest
-// problem, the endpoint being down — arrives as a stream error event instead.
-export type AskFailure = Error & { status?: number };
-
-export async function postAsk(
-  question: string,
-  run: string,
-  history: ChatHistoryTurn[] = [],
-  clusters?: string[]
-): Promise<string> {
-  const payload: Record<string, unknown> = { question, run };
-
-  if (clusters?.length) {
-    payload.clusters = clusters;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'ChatError';
+    this.code = code;
   }
-  if (history.length) {
-    payload.history = history;
-  }
-
-  const response = await fetch(`${CHAT_BACKEND_URL}ask`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(payload)
-  });
-
-  if (!response.ok) {
-    let message = `HTTP ${response.status}`;
-
-    try {
-      const body = await response.json();
-
-      if (body?.error) {
-        message = body.error;
-      }
-    } catch {
-      // Not the JSON the §5.2 errors are, so the status is all there is.
-    }
-    const err: AskFailure = new Error(message);
-
-    err.status = response.status;
-    throw err;
-  }
-
-  const body = await response.json();
-
-  return body.answerId;
 }
 
-// The stream of an accepted answer (§5.3). EventSource reconnects by itself, and
-// the backend replays from the start on a reconnect, so a viewer of the stream
-// must reset what it accumulated when the connection opens again.
-export function openAnswerStream(answerId: string): EventSource {
-  return new EventSource(`${CHAT_BACKEND_URL}answers/${encodeURIComponent(answerId)}/stream`);
-}
-
-// buildChatHistory reads the client conversation back into the §5.2 caps: the
-// newest turns first in time, dropping the oldest that no longer fit. Messages
-// still streaming are not part of the history — their content is not final, and
-// the next completed answer carries it.
+// buildChatHistory reads the completed turns of the conversation in order.
+// Messages still streaming are not part of the history — their content is not
+// final, and the next completed answer carries it.
 export function buildChatHistory(messages: ChatMessage[]): ChatHistoryTurn[] {
-  const history: ChatHistoryTurn[] = [];
-  let totalBytes = 0;
+  const turns: ChatHistoryTurn[] = [];
 
-  for (let i = messages.length - 1; i >= 0 && history.length < HISTORY_MAX_TURNS; i--) {
-    const m = messages[i];
-
+  for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') {
       continue;
     }
-    const bytes = new TextEncoder().encode(m.content).length;
-
-    if (totalBytes + bytes > HISTORY_MAX_BYTES) {
-      break;
+    if (m.streaming) {
+      continue;
     }
-    totalBytes += bytes;
-    history.unshift({ role: m.role, content: m.content });
+    turns.push({ role: m.role, content: m.content });
   }
 
-  return history;
+  return turns;
 }
 
-// healthz always answers 200; the UI decides from the body (§5.1). `models` is
-// the model list of the endpoint in use, null while that endpoint is
-// unreachable, which the settings combo draws as plain text (§6.8).
-export type ChatHealth = {
-  ok: boolean;
-  store: string;
-  ollama: string;
-  endpoint: string;
-  model: string;
-  models: string[] | null;
-  version: string;
-};
+function byteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
 
-export async function fetchChatHealth(): Promise<ChatHealth> {
-  return getJson(`${CHAT_BACKEND_URL}healthz`);
+// trimHistory keeps the newest turns within the §5.2 caps: at most
+// HISTORY_MAX_TURNS, then at most HISTORY_MAX_BYTES summed over the contents,
+// always cutting from the oldest end of the conversation.
+export function trimHistory(turns: ChatHistoryTurn[]): { history: ChatHistoryTurn[]; truncated: boolean } {
+  let kept = turns.slice();
+  let truncated = false;
+
+  if (kept.length > HISTORY_MAX_TURNS) {
+    kept = kept.slice(-HISTORY_MAX_TURNS);
+    truncated = true;
+  }
+  let total = kept.reduce((sum, turn) => sum + byteLength(turn.content), 0);
+  while (kept.length > 0 && total > HISTORY_MAX_BYTES) {
+    total -= byteLength(kept[0].content);
+    kept = kept.slice(1);
+    truncated = true;
+  }
+
+  return { history: kept, truncated };
 }
 
 export type ChatDigestCluster = {
@@ -163,9 +143,14 @@ export type ChatDigestCluster = {
   nodeCount: number;
 };
 
-// One detected error, citable as its id (E1..En) in answers (§4). The fixed
-// detector of the current backend never emits one; the shape is what the
-// evidence view is written against.
+export type ChatDigestFailedCheck = {
+  cluster: string;
+  checkId: string;
+  state: string;
+  text: string;
+};
+
+// One detected error, citable as its id (E1..En) in answers (§4).
 export type ChatDigestError = {
   id: string;
   cluster: string;
@@ -177,14 +162,15 @@ export type ChatDigestError = {
   count: number;
   firstSeen: string;
   lastSeen: string;
-  sample: string[];
-  refs: string[];
+  sample?: string[];
+  refs?: string[];
 };
 
 export type ChatDigest = {
   runId: string;
+  generatedAt?: string;
   clusters: ChatDigestCluster[];
-  failedChecks: unknown[];
+  failedChecks: ChatDigestFailedCheck[];
   errors: ChatDigestError[];
   detectorVersion: string;
 };
@@ -200,12 +186,13 @@ export type ChatDigestAnswer =
   | { state: 'not_ready' }
   | { state: 'error'; error: string };
 
-export async function fetchChatDigest(run: string): Promise<ChatDigestAnswer> {
+export async function fetchChatDigest(run: string, signal?: AbortSignal): Promise<ChatDigestAnswer> {
   let response: Response;
 
   try {
     response = await fetch(`${CHAT_BACKEND_URL}digests/${encodeURIComponent(run)}`, {
-      headers: { Accept: 'application/json' }
+      headers: { Accept: 'application/json' },
+      signal
     });
   } catch (err: any) {
     return { state: 'error', error: err?.message || String(err) };
@@ -225,5 +212,406 @@ export async function fetchChatDigest(run: string): Promise<ChatDigestAnswer> {
     return { state: 'ok', digest: await response.json() };
   } catch (err: any) {
     return { state: 'error', error: err?.message || String(err) };
+  }
+}
+
+type PromptSelection = {
+  clusters: ChatDigestCluster[];
+  clusterIDs: string[];
+  errors: ChatDigestError[];
+  omitted: number;
+};
+
+function questionKeywords(question: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  for (const word of question.match(/[\p{L}\p{N}]+/gu) || []) {
+    const w = word.toLowerCase();
+
+    if (Array.from(w).length < 2 || seen.has(w)) {
+      continue;
+    }
+    seen.add(w);
+    out.push(w);
+  }
+
+  return out;
+}
+
+function keywordHits(error: ChatDigestError, keywords: string[]): number {
+  if (!keywords.length) {
+    return 0;
+  }
+  const hay = [error.cluster ?? '', error.component ?? '', error.namespace ?? '', error.node ?? '', error.pattern ?? '']
+    .join(' ')
+    .toLowerCase();
+  let hits = 0;
+
+  for (const k of keywords) {
+    if (hay.includes(k)) {
+      hits++;
+    }
+  }
+
+  return hits;
+}
+
+function severityRank(severity: string): number {
+  switch (severity.toLowerCase()) {
+    case 'critical':
+      return 0;
+    case 'error':
+      return 1;
+    case 'warning':
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+function seenMs(value: string): number {
+  const ms = Date.parse(value);
+
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function digestJSON(digest: ChatDigest, selection: PromptSelection): string {
+  return JSON.stringify({
+    runId: digest.runId,
+    clusters: selection.clusters,
+    failedChecks: digest.failedChecks ?? [],
+    errors: selection.errors
+  });
+}
+
+function estimateTokens(value: string): number {
+  return Math.ceil(Array.from(value).length / TOKEN_RUNES);
+}
+
+// trimOneSampleLine shortens the sample of the most droppable error (the
+// selection is ranked best-first, so this is the last one still carrying
+// lines) and says whether anything was shortened.
+function trimOneSampleLine(errors: ChatDigestError[]): boolean {
+  for (let i = errors.length - 1; i >= 0; i--) {
+    const sample = errors[i].sample;
+
+    if (Array.isArray(sample) && sample.length > 0) {
+      errors[i].sample = sample.slice(0, -1);
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function fitSelection(selection: PromptSelection, digest: ChatDigest): void {
+  while (estimateTokens(digestJSON(digest, selection)) > PROMPT_BUDGET_TOKENS) {
+    if (trimOneSampleLine(selection.errors)) {
+      continue;
+    }
+    if (!selection.errors.length) {
+      // Nothing left to drop and the clusters and failed checks alone are
+      // still over budget; send what there is.
+      return;
+    }
+    selection.errors.pop();
+    selection.omitted++;
+  }
+}
+
+// selectForPrompt applies §6.2: clusters → keyword and component match →
+// severity → recency → count; sample shortening before whole errors are dropped
+// from the tail.
+function selectForPrompt(digest: ChatDigest, want: string[], question: string): PromptSelection {
+  const set = new Set(want || []);
+  const clusters = (digest.clusters ?? []).filter((c) => set.size === 0 || set.has(c.id));
+  const errors = (digest.errors ?? [])
+    .filter((e) => set.size === 0 || set.has(e.cluster))
+    .map((e) => ({
+      ...e,
+      sample: Array.isArray(e.sample) ? e.sample.slice() : e.sample
+    }));
+  const keywords = questionKeywords(question);
+
+  errors.sort((a, b) => {
+    const ka = keywordHits(a, keywords);
+    const kb = keywordHits(b, keywords);
+
+    if (ka !== kb) {
+      return kb - ka;
+    }
+    const ra = severityRank(a.severity);
+    const rb = severityRank(b.severity);
+
+    if (ra !== rb) {
+      return ra - rb;
+    }
+    const ta = seenMs(a.lastSeen);
+    const tb = seenMs(b.lastSeen);
+
+    if (ta !== tb) {
+      return tb - ta;
+    }
+    if (a.count !== b.count) {
+      return b.count - a.count;
+    }
+
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+
+  const selection: PromptSelection = {
+    clusters,
+    clusterIDs: clusters.map((c) => c.id),
+    errors,
+    omitted: 0
+  };
+
+  fitSelection(selection, digest);
+
+  return selection;
+}
+
+function buildMessages(
+  question: string,
+  history: ChatHistoryTurn[],
+  digest: ChatDigest,
+  selection: PromptSelection
+): OllamaChatMessage[] {
+  const messages: OllamaChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }];
+
+  for (const turn of history) {
+    messages.push({ role: turn.role, content: turn.content });
+  }
+
+  let user = `digest:\n${digestJSON(digest, selection)}`;
+
+  if (selection.omitted > 0) {
+    user += `\n\n${selection.omitted} more were omitted for capacity.`;
+  }
+  user += `\n\nQuestion: ${question}`;
+  messages.push({ role: 'user', content: user });
+
+  return messages;
+}
+
+// prepareAnswer builds the OpenAI-compatible request and the answer meta for
+// one question: §6.2 selection, §6.3 messages, §6.5 options, and meta.cited.
+export function prepareAnswer(
+  question: string,
+  digest: ChatDigest,
+  history: ChatHistoryTurn[],
+  truncated: boolean,
+  model: string,
+  clusters?: string[]
+): { request: OllamaChatRequest; meta: ChatAnswerMeta } {
+  const selection = selectForPrompt(digest, clusters || [], question);
+  const request: OllamaChatRequest = {
+    model,
+    messages: buildMessages(question, history, digest, selection),
+    stream: true,
+    temperature: 0,
+    options: { num_ctx: NUM_CTX_TOKENS }
+  };
+  const meta: ChatAnswerMeta = {
+    cited: selection.errors.map((e) => e.id),
+    errorsUsed: selection.errors.length,
+    errorsOmitted: selection.omitted,
+    truncated,
+    run: digest.runId,
+    clusters: selection.clusterIDs
+  };
+
+  return { request, meta };
+}
+
+// healthz always answers 200; the UI decides from the body (§5.1). The Ollama
+// probe is separate and browser-side: it needs the session cookie only the
+// browser has for the Rancher service proxy path of Ollama.
+export type ChatHealth = {
+  ok: boolean;
+  store: string;
+  version: string;
+};
+
+export async function fetchChatHealth(): Promise<ChatHealth> {
+  return getJson(`${CHAT_BACKEND_URL}healthz`);
+}
+
+// fetchOllamaModels probes GET /v1/models of the configured endpoint from the
+// browser. null means the endpoint is unreachable (or timed out); a model list
+// means it is reachable. Same-origin proxy paths send the Rancher session
+// cookie; an external endpoint gets no cookie because credentials is
+// same-origin.
+export async function fetchOllamaModels(endpointSetting?: string): Promise<string[] | null> {
+  const url = `${normalizeOllamaEndpoint(endpointSetting)}/v1/models`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), OLLAMA_PROBE_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+    const body = await response.json();
+
+    if (!Array.isArray(body?.data)) {
+      return null;
+    }
+
+    return body.data.map((model: any) => model?.id).filter((id: any): id is string => typeof id === 'string');
+  } catch {
+    // The endpoint is unreachable or timed out; the caller shows inference offline.
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// streamChatAnswer streams one Ollama /v1/chat/completions response through the
+// browser fetch and relays each content delta to onDelta. It returns the
+// finish_reason (or stop when the endpoint closes without one) and throws a
+// ChatError with the §5.3 code on failure or timeout.
+export async function streamChatAnswer(
+  endpointSetting: string | undefined,
+  request: OllamaChatRequest,
+  controller: AbortController,
+  // eslint-disable-next-line no-unused-vars
+  onDelta: (text: string) => void
+): Promise<string> {
+  const url = `${normalizeOllamaEndpoint(endpointSetting)}/v1/chat/completions`;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, LLM_TIMEOUT_MS);
+
+  try {
+    let response: Response;
+
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify(request),
+        signal: controller.signal
+      });
+    } catch (err: any) {
+      if (controller.signal.aborted) {
+        if (timedOut) {
+          throw new ChatError('llm_timeout', `the completion timed out after ${LLM_TIMEOUT_MS}ms`);
+        }
+        throw new ChatError('cancelled', 'reset');
+      }
+      throw new ChatError(
+        'llm_unreachable',
+        `the LLM endpoint ${url} is not reachable: ${err?.message || String(err)}`
+      );
+    }
+
+    if (!response.ok) {
+      if (response.body) {
+        response.body.cancel().catch(() => {});
+      }
+      throw new ChatError('internal', `the LLM endpoint answered ${response.status}`);
+    }
+    if (!response.body) {
+      throw new ChatError('internal', 'the LLM answer has no stream body');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let finish = '';
+    let done = false;
+
+    const processLine = (rawLine: string) => {
+      const line = rawLine.replace(/\r$/, '');
+
+      if (!line.startsWith('data:')) {
+        return;
+      }
+      const data = line.slice(5).trim();
+
+      if (!data) {
+        return;
+      }
+      if (data === '[DONE]') {
+        done = true;
+        return;
+      }
+      let chunk: any;
+
+      try {
+        chunk = JSON.parse(data);
+      } catch (err: any) {
+        throw new ChatError('internal', `the LLM stream carries unreadable JSON: ${err?.message || String(err)}`);
+      }
+      if (typeof chunk?.error === 'string' && chunk.error) {
+        throw new ChatError('internal', `the LLM endpoint: ${chunk.error}`);
+      }
+      const choices = Array.isArray(chunk?.choices) ? chunk.choices : [];
+
+      for (const choice of choices) {
+        const delta = choice?.delta?.content;
+
+        if (typeof delta === 'string' && delta) {
+          onDelta(delta);
+        }
+        if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
+          finish = choice.finish_reason;
+        }
+      }
+    };
+
+    try {
+      while (!done) {
+        const { done: streamDone, value } = await reader.read();
+
+        if (streamDone) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        let index;
+
+        while ((index = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, index);
+
+          buffer = buffer.slice(index + 1);
+          processLine(line);
+          if (done) {
+            break;
+          }
+        }
+      }
+      buffer += decoder.decode();
+      if (!done && buffer) {
+        processLine(buffer.split('\n')[0]);
+      }
+      if (done) {
+        reader.cancel().catch(() => {});
+      }
+    } catch (err: any) {
+      if (err instanceof ChatError) {
+        throw err;
+      }
+      if (controller.signal.aborted) {
+        if (timedOut) {
+          throw new ChatError('llm_timeout', `the completion timed out after ${LLM_TIMEOUT_MS}ms`);
+        }
+        throw new ChatError('cancelled', 'reset');
+      }
+      throw new ChatError('internal', `the LLM stream broke: ${err?.message || String(err)}`);
+    }
+
+    return finish || 'stop';
+  } finally {
+    clearTimeout(timer);
   }
 }

@@ -9,32 +9,37 @@ import LizSettingsPanel from '../components/LizSettingsPanel.vue';
 import { SUPPORTABILITY_REVIEW_PRODUCT_NAME, SUPPORTABILITY_REVIEW_CRD_IDS, SR_APP_PAGES } from '../config/types';
 import { HEALTH_CHECK_LABEL, HEALTH_CHECK_LABEL_VALUE } from '../utils/review-bundle';
 import {
+  DEFAULT_AI_MODEL,
   DEFAULT_AI_OLLAMA_URL,
   DEFAULT_HEALTH_SETTINGS,
   loadHealthSettings,
+  normalizeOllamaEndpoint,
   saveHealthSettings
 } from '../utils/health-settings';
 import {
-  answerSources,
+  ChatError,
+  answerControllers,
   buildChatHistory,
+  cancelActiveAnswers,
   conversation,
+  fetchChatDigest,
   fetchChatHealth,
-  openAnswerStream,
-  postAsk
+  fetchOllamaModels,
+  prepareAnswer,
+  streamChatAnswer,
+  trimHistory
 } from '../utils/chat';
 
 // The names of the user's date and time format preferences, as on the Engine page
 const DATE_FORMAT = 'date-format';
 const TIME_FORMAT = 'time-format';
 
-// How often healthz is polled for the banner. The design asks for at least 5 s
-// of caching (§5.1); the backend caches its own probes for 60 s, and this is
-// what makes an endpoint/model edit show up on its own (§4.3 of the API design:
-// ConfigMap mount sync takes about a minute).
+// How often the backend store health and the browser's Ollama probe are polled
+// for the banner.
 const HEALTH_REFRESH_MS = 30 * 1000;
 
 // `question`'s limit, enforced client-side so an oversized question is a local
-// message instead of a §4 422 (§4 of the API design)
+// message instead of being sent to Ollama.
 const QUESTION_MAX_BYTES = 4096;
 
 // What every completed run this browser has seen looked like (name, date), kept
@@ -53,10 +58,11 @@ function bundleState(bundle) {
   return bundle.status?.display?.state || 'pending';
 }
 
-// The Liz chat page: the header shows what the backend and the endpoint it uses
-// are doing (§5.1), the settings panel edits the two chat keys (§6.8), the
-// digest view shows the evidence an answer is grounded in (§5.5), and the input
-// sends questions (§5.2–5.3): POST /ask, then the answer stream into the bubble.
+// The Liz chat page: the header shows what the backend store and the endpoint
+// the browser calls are doing (§5.1), the settings panel edits the two chat keys
+// (§6.8), the digest view shows the evidence an answer is grounded in (§5.5),
+// and the input sends questions: it reads the digest from the backend, builds
+// the prompt, and streams the Ollama completion into the bubble.
 export default {
   name: 'LizPage',
 
@@ -71,7 +77,8 @@ export default {
   data() {
     return {
       schemaMissing: false,
-      // healthz: null until the first answer, then the document or 'error'
+      // backend store health plus the browser's Ollama model probe: null until
+      // the first refresh
       health: null,
       healthFailed: false,
       healthTimer: null,
@@ -129,9 +136,11 @@ export default {
         .catch((err) => {
           console.error('Failed to load the health check settings:', err);
           this.settingsError = err?.message || String(err);
-        }),
-      this.refreshHealth()
+        })
     ]);
+
+    // After the settings are read: the Ollama probe uses the configured endpoint.
+    await this.refreshHealth();
   },
 
   computed: {
@@ -269,7 +278,8 @@ export default {
       return out;
     },
 
-    // The header pill: ok / why not (§5.1), muted until the first healthz answers
+    // The header pill: backend store and browser Ollama probe states (§5.1),
+    // muted until the first refresh answers
     pill() {
       if (this.schemaMissing) {
         return null;
@@ -280,19 +290,20 @@ export default {
       if (!this.health) {
         return { state: 'muted', label: this.t('sr.liz.pill.checking') };
       }
-      if (this.health.ok) {
-        return { state: 'success', label: this.t('sr.liz.pill.local') };
-      }
       if (this.health.store === 'unreachable') {
         return { state: 'error', label: this.t('sr.liz.pill.storeUnreachable') };
       }
+      if (this.health.models === null) {
+        return { state: 'warning', label: this.t('sr.liz.pill.inferenceOffline') };
+      }
 
-      return { state: 'warning', label: this.t('sr.liz.pill.inferenceOffline') };
+      return { state: 'success', label: this.t('sr.liz.pill.local') };
     },
 
-    // The healthz states the banner can name, shown under the subtitle when not ok
+    // The dependency states the banner can name, shown under the subtitle when
+    // not ok
     healthIssues() {
-      if (!this.health || this.health.ok) {
+      if (!this.health) {
         return [];
       }
       const out = [];
@@ -300,21 +311,21 @@ export default {
       if (this.health.store === 'unreachable') {
         out.push(this.t('sr.liz.issue.store'));
       }
-      if (this.health.ollama === 'unreachable') {
+      if (this.health.models === null) {
         out.push(this.t('sr.liz.issue.ollama'));
       }
 
       return out;
     },
 
-    // An endpoint that is not the in-cluster default (§5.1, §6.8): the digest's
-    // destination, shown wherever it is not the chart's Ollama
+    // An endpoint that is not the default (§5.1, §6.8): the questions/digest
+    // destination, shown wherever it is not the chart's Ollama endpoint
     usesDefaultEndpoint() {
-      return !this.health || this.health.endpoint === DEFAULT_AI_OLLAMA_URL;
+      return normalizeOllamaEndpoint(this.settings?.aiOllamaUrl) === DEFAULT_AI_OLLAMA_URL;
     },
 
     modelTag() {
-      return this.health ? this.health.model : this.settings?.aiModel || '';
+      return this.settings?.aiModel || DEFAULT_AI_MODEL;
     },
 
     questionBytes() {
@@ -325,10 +336,9 @@ export default {
       return this.questionBytes > QUESTION_MAX_BYTES;
     },
 
-    // §5.2: with a run selected, sending is always possible; the server queues
-    // concurrent answers (Ollama answers one at a time). Without one, nothing
-    // can ground an answer (§8.5), and an over-long question is caught here,
-    // not by a 422.
+    // §5.2: with a run selected, sending is always possible; Ollama's own queue
+    // serializes concurrent answers. Without one, nothing can ground an answer
+    // (§8.5), and an over-long question is caught here.
     canSend() {
       return !!this.runBundle && !this.isDeletedRun && !this.questionTooLong && this.question.trim().length > 0;
     }
@@ -357,10 +367,9 @@ export default {
     }
   },
 
-  // The conversation and the open EventSources are module state (utils/chat.ts):
-  // the streams stay outside the reactive data, where the proxies around an
-  // EventSource would break its internals (§5.3), and the page's remounts
-  // find both waiting for them.
+  // The conversation and the active answer requests are module state
+  // (utils/chat.ts): they stay outside the reactive data, and the page's
+  // remounts find the conversation waiting for it.
 
   mounted() {
     if (!this.schemaMissing) {
@@ -371,12 +380,11 @@ export default {
   beforeUnmount() {
     clearTimeout(this.healthTimer);
     this.healthTimer = null;
-    // The open streams are not the page's to close: their handlers write
-    // into the module conversation, so an answer that was still arriving
+    // The active answer fetches are not the page's to close: their handlers
+    // write into the module conversation, so an answer that was still arriving
     // when the user navigated away finishes on its own and is complete (or
-    // visibly stopped with its error) on their return. Only Reset closes
-    // them early; otherwise every answer ends in a done or an error event,
-    // and the handler closes the stream there.
+    // visibly stopped with its error) on their return. Only Reset aborts them
+    // early; otherwise every answer ends in a completion or an error.
   },
 
   methods: {
@@ -398,7 +406,18 @@ export default {
 
     async refreshHealth() {
       try {
-        this.health = await fetchChatHealth();
+        const backend = await fetchChatHealth();
+
+        // The Ollama probe runs from the browser so the Rancher proxy path gets
+        // the session cookie; null means the endpoint is unreachable.
+        const models = await fetchOllamaModels(this.settings.aiOllamaUrl);
+
+        this.health = {
+          ok: backend.store === 'ok' && models !== null,
+          store: backend.store,
+          version: backend.version,
+          models
+        };
         this.healthFailed = false;
       } catch (err) {
         // The backend or the proxy did not answer; the banner says so, quietly,
@@ -433,7 +452,7 @@ export default {
 
     // Called by the settings panel with the keys that changed; saves run one at a
     // time, the newest change last, as on the Engine page. The values go to the
-    // Engine Settings ConfigMap, which is where the chat backend reads them (§6.8).
+    // Engine Settings ConfigMap, which the Extension reads and probes (§6.8).
     async saveSettings(changes) {
       if (!Object.keys(changes).length) {
         return;
@@ -457,7 +476,7 @@ export default {
           this.settingsError = null;
           this.settingsSaveError = null;
 
-          // healthz follows the mount within about a minute; the next poll shows it
+          // The browser probes the endpoint right away; show the result
           this.refreshHealth();
         } catch (err) {
           console.error('Failed to save the chat settings:', err);
@@ -469,11 +488,11 @@ export default {
     },
 
     // The conversation is UI-side only (§5.2), so reset is clearing it — and
-    // stopping the streams that were writing into it. Cleared in place: the
-    // array is the module's, and replacing the reference would leave the
+    // aborting the answer fetches that were writing into it. Cleared in place:
+    // the array is the module's, and replacing the reference would leave the
     // old one to keep growing out of sight.
     resetChat() {
-      this.closeAnswerSources();
+      cancelActiveAnswers();
       this.messages.splice(0);
       this.question = '';
     },
@@ -484,7 +503,10 @@ export default {
       }
       const question = this.question.trim();
       const run = this.runBundle.id;
-      const history = buildChatHistory(this.messages);
+      const endpointSetting = this.settings.aiOllamaUrl || DEFAULT_AI_OLLAMA_URL;
+      const model = this.settings.aiModel || DEFAULT_AI_MODEL;
+      const turns = buildChatHistory(this.messages);
+      const { history, truncated } = trimHistory(turns);
 
       this.question = '';
       // The run rides along with the question: if its data is deleted while the
@@ -492,109 +514,79 @@ export default {
       // newest-run default would otherwise silently move the ground to another)
       this.messages.push({ role: 'user', content: question, run });
       this.movedFromChatRun = false;
-      this.messages.push({ role: 'assistant', content: '', streaming: true, stage: null, meta: null, error: null });
-      // The proxy, not the raw push target: the stream handlers below write
-      // through it so the page sees every delta.
+      this.messages.push({
+        role: 'assistant',
+        content: '',
+        streaming: true,
+        stage: 'extracting',
+        meta: null,
+        error: null
+      });
+      // The proxy, not the raw push target: the handlers below write through it
+      // so the page sees every delta.
       const msg = this.messages[this.messages.length - 1];
+      const controller = new AbortController();
 
-      try {
-        const answerId = await postAsk(question, run, history);
+      answerControllers.push(controller);
 
-        this.watchAnswer(msg, answerId);
-      } catch (err) {
-        // §5.2: the question was not accepted at all. 400/413/422 only happen
-        // for a broken request; the caps are checked above, so this is a
-        // proxy or backend problem worth showing, not swallowing.
-        console.error('Failed to ask:', err);
-        msg.streaming = false;
-        msg.error = err?.status ? String(err.message) : String(err?.message || err);
-      }
-    },
-
-    // watchAnswer reads the §5.3 stream into the assistant message. The events
-    // are replayed from the start on every (re)connect, so the open handler
-    // resets what this connection accumulated; done and error close the
-    // message, and a done after some deltas, or an error after them, keeps the
-    // partial text (§5.3: an error is not invalidation).
-    watchAnswer(msg, answerId) {
-      const source = openAnswerStream(answerId);
-
-      answerSources.push(source);
-
-      const read = (event) => {
-        try {
-          return JSON.parse(event.data);
-        } catch {
-          return null;
-        }
-      };
-      const finish = (apply) => {
-        apply?.();
-        msg.streaming = false;
-        msg.stage = null;
-        source.close();
-        const i = answerSources.indexOf(source);
+      const cleanup = () => {
+        const i = answerControllers.indexOf(controller);
 
         if (i >= 0) {
-          answerSources.splice(i, 1);
+          answerControllers.splice(i, 1);
         }
       };
 
-      source.onopen = () => {
-        // Reconnect from the browser: the replay below rebuilds this bubble.
-        if (msg.streaming) {
-          msg.content = '';
-          msg.meta = null;
-          msg.error = null;
-        }
-      };
-      source.addEventListener('stage', (event) => {
-        msg.stage = read(event)?.stage || null;
-      });
-      source.addEventListener('meta', (event) => {
-        msg.meta = read(event) || null;
-      });
-      source.addEventListener('delta', (event) => {
-        const delta = read(event);
+      try {
+        const digestAnswer = await fetchChatDigest(run, controller.signal);
 
-        if (delta?.text) {
-          msg.content += delta.text;
-        }
-      });
-      // The done event's finishReason: the UI does not distinguish them yet.
-      source.addEventListener('done', () => {
-        finish(() => {
-          // An answer that streamed nothing said nothing; the bubble needs to
-          // say that too rather than sit at "asking the local model".
-          if (!msg.content) {
-            msg.content = this.t('sr.liz.answer.empty');
-          }
-        });
-      });
-      source.addEventListener('error', (event) => {
-        if (event.data === undefined) {
-          // A transport error. EventSource retries by itself; the only case
-          // to give up on is a stream the backend will not serve again.
-          if (source.readyState === EventSource.CLOSED) {
-            finish(() => {
-              msg.error = 'stream_lost';
-            });
-          }
+        if (controller.signal.aborted) {
           return;
         }
-        const err = read(event);
+        if (digestAnswer.state !== 'ok') {
+          if (digestAnswer.state === 'not_found') {
+            throw new ChatError('digest_not_ready', 'the collection of this run has not finished');
+          }
+          if (digestAnswer.state === 'not_ready') {
+            throw new ChatError('digest_missing', 'the digest could not be prepared');
+          }
+          throw new ChatError(
+            'internal',
+            digestAnswer.state === 'error' ? digestAnswer.error : `digest state ${digestAnswer.state}`
+          );
+        }
+        const digest = digestAnswer.digest;
 
-        finish(() => {
-          msg.error = err?.code || 'internal';
+        msg.stage = 'preparing';
+        const prepared = prepareAnswer(question, digest, history, truncated, model);
+
+        msg.meta = prepared.meta;
+
+        msg.stage = 'generating';
+        await streamChatAnswer(endpointSetting, prepared.request, controller, (text) => {
+          msg.content += text;
         });
-      });
-    },
-
-    closeAnswerSources() {
-      for (const source of answerSources) {
-        source.close();
+      } catch (err) {
+        if (controller.signal.aborted && !(err instanceof ChatError && err.code === 'llm_timeout')) {
+          // Reset canceled this answer; the conversation it wrote to is gone.
+          return;
+        }
+        console.error('Failed to answer:', err);
+        msg.streaming = false;
+        msg.stage = null;
+        msg.error = err instanceof ChatError ? err.code : 'internal';
+        return;
+      } finally {
+        cleanup();
       }
-      answerSources.splice(0);
+
+      msg.streaming = false;
+      msg.stage = null;
+      if (!msg.content) {
+        // An answer that streamed nothing said nothing; the bubble needs to
+        // say that too rather than sit at "asking the model".
+        msg.content = this.t('sr.liz.answer.empty');
+      }
     },
 
     stageLabel(stage) {
@@ -643,7 +635,9 @@ export default {
           <i class="icon icon-gear" />
           {{ t('sr.liz.settings.button') }}
         </button>
-        <span v-if="modelTag" class="liz-model-tag" :title="health ? health.endpoint : ''">Ollama: {{ modelTag }}</span>
+        <span v-if="modelTag" class="liz-model-tag" :title="settings.aiOllamaUrl || DEFAULT_AI_OLLAMA_URL">
+          Ollama: {{ modelTag }}
+        </span>
         <button
           type="button"
           class="btn role-secondary btn-sm"
@@ -787,10 +781,10 @@ export default {
           </button>
         </div>
 
-        <!-- while the backend does not answer, nothing is claimed here; the pill says it -->
+        <!-- while the health state is not known, nothing is claimed here; the pill says it -->
         <div v-if="health && !usesDefaultEndpoint" class="liz-egress-warning" data-testid="sr-liz-egress-warning">
           <i class="icon icon-warning" />
-          <span v-clean-html="t('sr.liz.egress.external', { endpoint: health.endpoint }, true)" />
+          <span v-clean-html="t('sr.liz.egress.external', { endpoint: settings.aiOllamaUrl }, true)" />
         </div>
         <div v-else-if="health" class="liz-privacy-footer" data-testid="sr-liz-privacy">
           <span v-clean-html="t('sr.liz.egress.local', {}, true)" />

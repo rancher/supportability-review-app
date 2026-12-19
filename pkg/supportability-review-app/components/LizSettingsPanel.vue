@@ -2,15 +2,16 @@
 import { Banner } from '@components/Banner';
 import LabeledInput from '@components/Form/LabeledInput/LabeledInput.vue';
 import LabeledSelect from '@shell/components/form/LabeledSelect.vue';
-import { DEFAULT_AI_MODEL, DEFAULT_AI_OLLAMA_URL } from '../utils/health-settings';
+import { DEFAULT_AI_MODEL, DEFAULT_AI_OLLAMA_URL, normalizeOllamaEndpoint } from '../utils/health-settings';
 
 // The two chat settings of §6.8 of the chat API design live in the same Engine
 // Settings ConfigMap as everything else on this page; only their edit form lives
-// here, next to the healthz banner that shows what the backend actually reads.
+// here. The Extension reads the endpoint and model from the settings and probes
+// the endpoint from the browser.
 // The keys go through the page's saveHealthSettings, like HealthSettingsPanel does.
 
-// Adds `value` as it is when it is not one of `options`, so an endpoint the backend
-// reports (or a hand-written model name) is shown until another is picked
+// Adds `value` as it is when it is not one of `options`, so an endpoint the
+// browser probes (or a hand-written model name) is shown until another is picked
 function withValue(options, value) {
   return options.some((o) => o.value === value) ? options : [...options, { label: value, value }];
 }
@@ -32,9 +33,9 @@ export default {
       type: Object,
       required: true
     },
-    // The models healthz listed for the endpoint in use (§5.1): the combo's
-    // suggestions. null while the endpoint is unreachable or unprobed, when
-    // the model is a plain text input instead (§6.8).
+    // The models the browser probe listed for the endpoint in use (§5.1): the
+    // combo's suggestions. null while the endpoint is unreachable, when the
+    // model is a plain text input instead (§6.8).
     models: {
       type: Array,
       default: null
@@ -77,9 +78,9 @@ export default {
       );
     },
 
-    // What the endpoint is used for, shown wherever it is not the in-cluster default
+    // What the endpoint is used for, shown wherever it is not the default
     isDefaultEndpoint() {
-      return this.aiOllamaUrl.trim() === DEFAULT_AI_OLLAMA_URL;
+      return normalizeOllamaEndpoint(this.aiOllamaUrl) === DEFAULT_AI_OLLAMA_URL;
     }
   },
 

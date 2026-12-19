@@ -419,7 +419,7 @@ sr:
     subtitle: AI Assistant • In-Cluster Inference (0 Bytes External Egress)
     reset: Reset Chat
     resetTooltip: Clear this conversation and start over
-    intro: Ask Liz about your clusters, grounded in the results of a health check run. Answers arrive as a stream from the local Ollama. Below you can see the evidence of the newest run, and in Settings the endpoint it goes to.
+    intro: Ask Liz about your clusters, grounded in the results of a health check run. Answers arrive as a stream from the Ollama endpoint. Below you can see the evidence of the newest run, and in Settings the endpoint it goes to.
     send: Send
     latestRun: '{ date } (Latest)'
     run: 'Run:'
@@ -440,14 +440,13 @@ sr:
       stage:
         extracting: Reading this run's logs into its digest…
         preparing: Picking the evidence for the answer…
-        generating: Asking the local model…
+        generating: Asking the model…
       error:
         digest_not_ready: The collection of this run has not finished, so Liz cannot answer from it yet.
         digest_missing: The run's digest could not be prepared. Ask again; if it keeps failing, the detection needs a look.
-        llm_unreachable: The local inference endpoint cannot be reached, so no answer could be produced. Ask again once it is back.
+        llm_unreachable: The inference endpoint cannot be reached, so no answer could be produced. Ask again once it is back.
         llm_timeout: The model took too long to answer. Ask again, or narrow the question.
         internal: Liz could not finish this answer.
-        stream_lost: The answer stream was lost, and the answer is gone with the backend's restart. Ask again.
       cited: 'Evidence for this answer: { count }'
       citedNone: This answer cites no detected error.
       omitted: '{ count } more detected errors were left out to make room.'
@@ -462,9 +461,9 @@ sr:
       store: The bundle store cannot be reached
       ollama: The model endpoint cannot be reached
     egress:
-      local: '<strong>100% Local & Air-Gapped:</strong> answers are produced in-cluster by your own Ollama. Nothing leaves the network.'
-      external: '<strong>External endpoint:</strong> run digests are sent to { endpoint }. Only endpoints without authentication are supported.'
-      externalWarning: 'This endpoint is outside the cluster default: the digest of every run would be sent to { endpoint } as questions are asked. Only unauthenticated endpoints work.'
+      local: '<strong>100% Local & Air-Gapped:</strong> answers are produced by your own Ollama through the Rancher proxy. Nothing leaves the Rancher environment.'
+      external: '<strong>External endpoint:</strong> questions and digests are sent to { endpoint }.'
+      externalWarning: 'This endpoint is outside the default Ollama endpoint: questions and digests would be sent to { endpoint }.'
     digest:
       title: Evidence for answers
       loading: Reading the run's digest. The first read generates it, which takes a moment.
@@ -493,7 +492,7 @@ sr:
       saved: Saved
       saveFailed: 'Failed to save the chat settings: { error }'
       endpoint: Ollama Endpoint
-      endpointHint: The OpenAI-compatible endpoint questions and digests are sent to. Empty uses the Ollama the operator deploys; the value shows in the banner above once the backend picks it up, which takes about a minute.
+      endpointHint: The OpenAI-compatible endpoint the browser sends questions and digests to. Empty uses the Ollama the operator deploys through the Rancher proxy; a change takes effect in the browser.
       model: Model
       modelHint: The model to ask. The endpoint's own model list will show suggestions once it is reachable.
       modelHintListed: Suggestions are the models the endpoint reports; any other name can be typed too.
