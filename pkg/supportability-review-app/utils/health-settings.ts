@@ -6,6 +6,9 @@ const NAMESPACE = 'sr-operator-system';
 const NAME = 'sr-health-engine-settings';
 // Written by the operator only: what it does with the settings
 const STATUS_NAME = 'sr-health-engine-status';
+// Chart-owned deployment fact: the effective default Ollama endpoint. Charts
+// that predate the downstream Ollama support do not have it.
+const OLLAMA_CONFIG_NAME = 'sr-chat-ollama-config';
 const CONFIGMAPS_URL = `/k8s/clusters/local/api/v1/namespaces/${NAMESPACE}/configmaps`;
 
 // The values of the schedule key that the operator knows. Nothing written means Manual Only.
@@ -31,10 +34,13 @@ export const DEFAULT_SONOBUOY_NAMESPACE = 'sonobuoy';
 
 // The chat's two settings (§6.8 of the chat API design): an unset key means
 // the Ollama the operator's chart deploys and the model of its image. The
-// Extension calls Ollama from the browser through this cluster's Rancher
-// service proxy, so the default endpoint is the proxy path of sr-chat-ollama;
-// the chat UI compares a configured endpoint against DEFAULT_AI_OLLAMA_URL to
-// tell the user a non-default endpoint is in use (§5.1, §7).
+// Extension calls Ollama from the browser through the Rancher service proxy;
+// the chart's sr-chat-ollama-config ConfigMap carries the default endpoint in
+// use (the downstream proxy path when Ollama is deployed downstream, or the
+// local proxy path in the fallback mode). DEFAULT_AI_OLLAMA_URL is the fallback
+// for charts that predate the ConfigMap; the chat UI compares a configured
+// endpoint against the resolved default to tell the user a non-default endpoint
+// is in use (§5.1, §7).
 export const DEFAULT_AI_OLLAMA_URL =
   '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-chat-ollama:11434/proxy';
 export const DEFAULT_AI_MODEL = 'gemma-4-e4b-it';
@@ -80,7 +86,7 @@ export type HealthSettings = {
   enablePrivileged: boolean;
   /** Obfuscate customer data in the collected bundle */
   enableDataObfuscation: boolean;
-  /** The OpenAI-compatible endpoint the browser sends questions and digests to; the default when unset */
+  /** The OpenAI-compatible endpoint the browser sends questions and digests to; empty resolves to the chart's default endpoint */
   aiOllamaUrl: string;
   /** The model the chat asks; the default when unset */
   aiModel: string;
@@ -98,7 +104,7 @@ export const DEFAULT_HEALTH_SETTINGS: HealthSettings = {
   tolerations: [],
   enablePrivileged: false,
   enableDataObfuscation: false,
-  aiOllamaUrl: DEFAULT_AI_OLLAMA_URL,
+  aiOllamaUrl: '',
   aiModel: DEFAULT_AI_MODEL
 };
 
@@ -208,12 +214,32 @@ async function readConfigMap(dispatch: any, name = NAME): Promise<any | null> {
   }
 }
 
-// The defaults when nothing has been saved yet
-export async function loadHealthSettings(dispatch: any): Promise<HealthSettings> {
+// The default Ollama endpoint the chart deploys: the downstream proxy path when
+// ollama.targetClusterId is set, or the local proxy path in the fallback mode.
+// A chart older than sr-chat-ollama-config, or a read the user cannot make,
+// falls back to DEFAULT_AI_OLLAMA_URL.
+export async function loadOllamaEndpointDefault(dispatch: any): Promise<string> {
+  try {
+    const cm = await readConfigMap(dispatch, OLLAMA_CONFIG_NAME);
+
+    return parseValue(cm?.data?.endpoint, DEFAULT_AI_OLLAMA_URL);
+  } catch (err) {
+    console.error('Failed to read the Ollama endpoint default:', err);
+
+    return DEFAULT_AI_OLLAMA_URL;
+  }
+}
+
+// The defaults when nothing has been saved yet; endpointDefault is the chart's
+// default endpoint in use.
+export async function loadHealthSettings(
+  dispatch: any,
+  endpointDefault = DEFAULT_AI_OLLAMA_URL
+): Promise<HealthSettings> {
   const cm = await readConfigMap(dispatch);
 
   if (!cm) {
-    return { ...DEFAULT_HEALTH_SETTINGS };
+    return { ...DEFAULT_HEALTH_SETTINGS, aiOllamaUrl: endpointDefault };
   }
 
   return {
@@ -228,7 +254,7 @@ export async function loadHealthSettings(dispatch: any): Promise<HealthSettings>
     tolerations: parseTolerations(cm.data?.tolerations),
     enablePrivileged: parseBool(cm.data?.enablePrivileged, false),
     enableDataObfuscation: parseBool(cm.data?.enableDataObfuscation, false),
-    aiOllamaUrl: parseValue(cm.data?.aiOllamaUrl, DEFAULT_AI_OLLAMA_URL),
+    aiOllamaUrl: parseValue(cm.data?.aiOllamaUrl, endpointDefault),
     aiModel: parseValue(cm.data?.aiModel, DEFAULT_AI_MODEL)
   };
 }

@@ -13,6 +13,7 @@ import {
   DEFAULT_AI_OLLAMA_URL,
   DEFAULT_HEALTH_SETTINGS,
   loadHealthSettings,
+  loadOllamaEndpointDefault,
   normalizeOllamaEndpoint,
   saveHealthSettings
 } from '../utils/health-settings';
@@ -84,6 +85,9 @@ export default {
       healthTimer: null,
       // The defaults while they are being read; why a failure to read them is also shown
       settings: { ...DEFAULT_HEALTH_SETTINGS },
+      // The chart's default Ollama endpoint (§6.8), from sr-chat-ollama-config;
+      // the static local endpoint before it is read and for older charts
+      ollamaDefaultEndpoint: DEFAULT_AI_OLLAMA_URL,
       settingsError: null,
       showSettings: false,
       settingsSaveStatus: null,
@@ -129,7 +133,12 @@ export default {
     await Promise.all([
       this.$store.dispatch('management/findAll', { type: SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE }),
       this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER }).catch(() => []),
-      loadHealthSettings(this.$store.dispatch)
+      loadOllamaEndpointDefault(this.$store.dispatch)
+        .then((endpoint) => {
+          this.ollamaDefaultEndpoint = endpoint;
+
+          return loadHealthSettings(this.$store.dispatch, endpoint);
+        })
         .then((settings) => {
           this.settings = settings;
         })
@@ -318,10 +327,16 @@ export default {
       return out;
     },
 
+    // The endpoint the browser calls: the configured setting when set,
+    // otherwise the chart's default endpoint
+    ollamaEndpoint() {
+      return this.settings?.aiOllamaUrl || this.ollamaDefaultEndpoint;
+    },
+
     // An endpoint that is not the default (§5.1, §6.8): the questions/digest
     // destination, shown wherever it is not the chart's Ollama endpoint
     usesDefaultEndpoint() {
-      return normalizeOllamaEndpoint(this.settings?.aiOllamaUrl) === DEFAULT_AI_OLLAMA_URL;
+      return normalizeOllamaEndpoint(this.ollamaEndpoint) === normalizeOllamaEndpoint(this.ollamaDefaultEndpoint);
     },
 
     modelTag() {
@@ -410,7 +425,7 @@ export default {
 
         // The Ollama probe runs from the browser so the Rancher proxy path gets
         // the session cookie; null means the endpoint is unreachable.
-        const models = await fetchOllamaModels(this.settings.aiOllamaUrl);
+        const models = await fetchOllamaModels(this.ollamaEndpoint);
 
         this.health = {
           ok: backend.store === 'ok' && models !== null,
@@ -503,7 +518,7 @@ export default {
       }
       const question = this.question.trim();
       const run = this.runBundle.id;
-      const endpointSetting = this.settings.aiOllamaUrl || DEFAULT_AI_OLLAMA_URL;
+      const endpointSetting = this.ollamaEndpoint;
       const model = this.settings.aiModel || DEFAULT_AI_MODEL;
       const turns = buildChatHistory(this.messages);
       const { history, truncated } = trimHistory(turns);
@@ -635,9 +650,7 @@ export default {
           <i class="icon icon-gear" />
           {{ t('sr.liz.settings.button') }}
         </button>
-        <span v-if="modelTag" class="liz-model-tag" :title="settings.aiOllamaUrl || DEFAULT_AI_OLLAMA_URL">
-          Ollama: {{ modelTag }}
-        </span>
+        <span v-if="modelTag" class="liz-model-tag" :title="ollamaEndpoint">Ollama: {{ modelTag }}</span>
         <button
           type="button"
           class="btn role-secondary btn-sm"
@@ -659,6 +672,7 @@ export default {
       <LizSettingsPanel
         v-if="showSettings"
         :value="settings"
+        :default-endpoint="ollamaDefaultEndpoint"
         :models="health ? health.models : null"
         :save-status="settingsSaveStatus"
         :save-error="settingsSaveError"
@@ -784,7 +798,7 @@ export default {
         <!-- while the health state is not known, nothing is claimed here; the pill says it -->
         <div v-if="health && !usesDefaultEndpoint" class="liz-egress-warning" data-testid="sr-liz-egress-warning">
           <i class="icon icon-warning" />
-          <span v-clean-html="t('sr.liz.egress.external', { endpoint: settings.aiOllamaUrl }, true)" />
+          <span v-clean-html="t('sr.liz.egress.external', { endpoint: ollamaEndpoint }, true)" />
         </div>
         <div v-else-if="health" class="liz-privacy-footer" data-testid="sr-liz-privacy">
           <span v-clean-html="t('sr.liz.egress.local', {}, true)" />
