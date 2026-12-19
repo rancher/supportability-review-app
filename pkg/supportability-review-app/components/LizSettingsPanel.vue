@@ -6,8 +6,9 @@ import { DEFAULT_AI_MODEL, DEFAULT_AI_OLLAMA_URL, normalizeOllamaEndpoint } from
 
 // The two chat settings of §6.8 of the chat API design live in the same Engine
 // Settings ConfigMap as everything else on this page; only their edit form lives
-// here. The Extension reads the endpoint and model from the settings and probes
-// the endpoint from the browser.
+// here. The Extension reads the endpoint and model from the settings, and probes
+// the endpoint from the browser. The default endpoint is the chart's
+// sr-chat-ollama-config value, passed from the page.
 // The keys go through the page's saveHealthSettings, like HealthSettingsPanel does.
 
 // Adds `value` as it is when it is not one of `options`, so an endpoint the
@@ -33,6 +34,13 @@ export default {
       type: Object,
       required: true
     },
+    // The chart's default endpoint in use (§6.8): the endpoint input compares
+    // against it to show the external-endpoint warning, and shows it as the
+    // placeholder. Falls back to the static local endpoint for older charts.
+    defaultEndpoint: {
+      type: String,
+      default: DEFAULT_AI_OLLAMA_URL
+    },
     // The models the browser probe listed for the endpoint in use (§5.1): the
     // combo's suggestions. null while the endpoint is unreachable, when the
     // model is a plain text input instead (§6.8).
@@ -55,7 +63,7 @@ export default {
 
   data() {
     return {
-      aiOllamaUrl: this.value.aiOllamaUrl || DEFAULT_AI_OLLAMA_URL,
+      aiOllamaUrl: this.value.aiOllamaUrl || this.defaultEndpoint,
       aiModel: this.value.aiModel || DEFAULT_AI_MODEL,
       // The keys changed since the last `change`
       dirty: {},
@@ -80,7 +88,7 @@ export default {
 
     // What the endpoint is used for, shown wherever it is not the default
     isDefaultEndpoint() {
-      return normalizeOllamaEndpoint(this.aiOllamaUrl) === DEFAULT_AI_OLLAMA_URL;
+      return normalizeOllamaEndpoint(this.aiOllamaUrl) === normalizeOllamaEndpoint(this.defaultEndpoint);
     }
   },
 
@@ -139,7 +147,6 @@ export default {
 
   // For the template's placeholders (the Options API only sees what is on the
   // component, the way HealthEnginePage exposes SEVERITIES)
-  DEFAULT_AI_OLLAMA_URL,
   DEFAULT_AI_MODEL
 };
 </script>
@@ -163,7 +170,7 @@ export default {
         v-model:value="aiOllamaUrl"
         :maxlength="256"
         :label="t('sr.liz.settings.endpoint')"
-        :placeholder="$options.DEFAULT_AI_OLLAMA_URL"
+        :placeholder="defaultEndpoint"
         data-testid="sr-liz-settings-endpoint" />
       <div class="hint">{{ t('sr.liz.settings.endpointHint') }}</div>
       <Banner v-if="!isDefaultEndpoint" color="warning" data-testid="sr-liz-settings-external-warning">
