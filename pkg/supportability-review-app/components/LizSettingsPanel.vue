@@ -58,8 +58,8 @@ export default {
       default: () => ({})
     },
     // The models the browser probe listed for the endpoint in use (§5.1): the
-    // combo's suggestions. null while the endpoint is unreachable, when the
-    // model is a plain text input instead (§6.8).
+    // combo offers exactly these models. null while the endpoint is unreachable,
+    // when the model is a plain text input instead (§6.8).
     models: {
       type: Array,
       default: null
@@ -83,13 +83,20 @@ export default {
     // `local` is the chart's local fallback, not a downstream cluster: the fields
     // cannot edit it as a downstream endpoint, so it starts as no cluster selected
     const clusterId = parts.clusterId === 'local' ? '' : parts.clusterId;
+    const configuredAiModel = String(this.value.aiModel || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
+    const reportedModels = Array.isArray(this.models) ? this.models : null;
+    // The combo shows only the models `/v1/models` reported. A configured or
+    // default model absent from that list is not displayed as a selection; the
+    // plain input still shows it when the endpoint is unreachable.
+    const modelSelection = reportedModels && reportedModels.includes(configuredAiModel) ? configuredAiModel : '';
 
     return {
       clusterId,
       namespace: parts.namespace,
       service: parts.service,
       port: parts.port,
-      aiModel: this.value.aiModel || DEFAULT_AI_MODEL,
+      aiModel: configuredAiModel,
+      modelSelection,
       // Namespaces loaded from the selected cluster for the namespace combo
       namespaceNames: [],
       namespaceLoading: false,
@@ -107,12 +114,11 @@ export default {
       return this.timer ? 'saving' : this.saveStatus;
     },
 
-    // Suggestions, not an allow list (§6.8): the model asked is what is typed
+    // The endpoint's models only; unlike namespaces, the configured/default model
+    // is not appended when the endpoint does not report it. The combo stays
+    // taggable, so a model outside the list can still be typed (§6.8)
     modelOptions() {
-      return withValue(
-        (this.models || []).map((value) => ({ label: value, value })),
-        this.aiModel
-      );
+      return (this.models || []).map((value) => ({ label: value, value }));
     },
 
     defaultEndpoint() {
@@ -202,6 +208,27 @@ export default {
     },
     aiModel() {
       this.changed('aiModel');
+    },
+    modelSelection() {
+      const model = this.modelOptionValue(this.modelSelection);
+
+      if (model && model !== this.aiModel) {
+        this.aiModel = model;
+        this.changed('aiModel');
+      }
+    },
+    // The endpoint's model list may arrive after the panel mounts when the probe
+    // reconnects: select the configured model only if it is reported and nothing
+    // was selected yet
+    models() {
+      if (this.modelSelection || !Array.isArray(this.models)) {
+        return;
+      }
+      const configuredAiModel = String(this.value.aiModel || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
+
+      if (this.models.includes(configuredAiModel)) {
+        this.modelSelection = configuredAiModel;
+      }
     }
   },
 
@@ -217,6 +244,21 @@ export default {
   },
 
   methods: {
+    // LabeledSelect reduces object options by `value`; a model typed into the
+    // taggable combo has only `label`, so normalize both to the model name
+    modelOptionValue(option) {
+      if (typeof option === 'string') {
+        return option.trim();
+      }
+      if (option && typeof option === 'object') {
+        const value = option.value !== undefined ? option.value : option.label;
+
+        return typeof value === 'string' ? value.trim() : '';
+      }
+
+      return '';
+    },
+
     changed(key) {
       this.dirty = { ...this.dirty, [key]: true };
       this.scheduleSave();
@@ -387,11 +429,13 @@ export default {
     <div class="field">
       <LabeledSelect
         v-if="models"
-        v-model:value="aiModel"
+        v-model:value="modelSelection"
         :options="modelOptions"
+        :reduce="modelOptionValue"
         :taggable="true"
         :searchable="true"
         :label="t('sr.liz.settings.model')"
+        :placeholder="t('sr.liz.settings.modelPlaceholder')"
         data-testid="sr-liz-settings-model" />
       <LabeledInput
         v-else
