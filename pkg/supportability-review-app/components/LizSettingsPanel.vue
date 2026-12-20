@@ -49,9 +49,10 @@ export default {
       type: Object,
       default: () => ({ ...DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS })
     },
-    // All Rancher clusters by ID to display name; the cluster combo offers the
-    // downstream clusters and keeps the configured cluster selectable if it is
-    // local or no longer in the list
+    // All Rancher clusters by ID to display name; the cluster combo offers only
+    // the downstream clusters and keeps a configured downstream cluster
+    // selectable if it is no longer in the list. `local` is not a downstream
+    // cluster, so it is never offered
     clusterNames: {
       type: Object,
       default: () => ({})
@@ -79,9 +80,12 @@ export default {
   data() {
     const parsed = parseOllamaProxyEndpoint(this.value.aiOllamaUrl);
     const parts = parsed || this.defaultEndpointParts;
+    // `local` is the chart's local fallback, not a downstream cluster: the fields
+    // cannot edit it as a downstream endpoint, so it starts as no cluster selected
+    const clusterId = parts.clusterId === 'local' ? '' : parts.clusterId;
 
     return {
-      clusterId: parts.clusterId,
+      clusterId,
       namespace: parts.namespace,
       service: parts.service,
       port: parts.port,
@@ -155,7 +159,7 @@ export default {
         .sort((a, b) => a.label.localeCompare(b.label));
       const clusterId = this.endpointParts.clusterId;
 
-      if (options.some((o) => o.value === clusterId)) {
+      if (!clusterId || clusterId === 'local' || options.some((o) => o.value === clusterId)) {
         return options;
       }
 
@@ -164,6 +168,12 @@ export default {
 
     defaultClusterLabel() {
       const clusterId = this.defaultEndpointParts.clusterId;
+
+      // The local fallback is not a downstream cluster, so the combo shows its
+      // generic placeholder instead of `local`
+      if (!clusterId || clusterId === 'local') {
+        return this.t('sr.liz.settings.clusterPlaceholder');
+      }
 
       return this.clusterNames[clusterId] || clusterId;
     },

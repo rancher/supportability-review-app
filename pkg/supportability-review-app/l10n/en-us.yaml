@@ -492,6 +492,7 @@ sr:
       saved: Saved
       saveFailed: 'Failed to save the chat settings: { error }'
       cluster: Downstream Cluster
+      clusterPlaceholder: Select a downstream cluster
       clusterHint: The cluster whose Rancher service proxy reaches Ollama.
       namespace: Namespace
       namespaceHint: The namespace of the Ollama Service on that cluster. Namespaces load from the cluster; the configured namespace stays selectable if loading fails.
