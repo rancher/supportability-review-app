@@ -491,8 +491,17 @@ sr:
       saving: Saving…
       saved: Saved
       saveFailed: 'Failed to save the chat settings: { error }'
-      endpoint: Ollama Endpoint
-      endpointHint: The OpenAI-compatible endpoint the browser sends questions and digests to. Empty uses the Ollama the operator deploys through the Rancher proxy; a change takes effect in the browser.
+      cluster: Downstream Cluster
+      clusterHint: The cluster whose Rancher service proxy reaches Ollama.
+      namespace: Namespace
+      namespaceHint: The namespace of the Ollama Service on that cluster. Namespaces load from the cluster; the configured namespace stays selectable if loading fails.
+      namespacesLoadFailed: 'Namespaces could not be loaded for this cluster: { error }'
+      service: Service Name
+      serviceHint: The Ollama Service name; the proxy path uses http:<service>:<port>.
+      port: Port
+      portHint: The Ollama Service port (1–65535).
+      endpointInvalid: Enter a cluster, namespace, service name and port 1–65535.
+      legacyExternalWarning: 'The configured endpoint { endpoint } is not a Rancher service proxy endpoint; these fields cannot represent it. Saving them replaces it.'
       model: Model
       modelHint: The model to ask. The endpoint's own model list will show suggestions once it is reachable.
       modelHintListed: Suggestions are the models the endpoint reports; any other name can be typed too.

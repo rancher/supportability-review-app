@@ -12,8 +12,10 @@ import {
   DEFAULT_AI_MODEL,
   DEFAULT_AI_OLLAMA_URL,
   DEFAULT_HEALTH_SETTINGS,
+  DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS,
+  buildOllamaProxyEndpoint,
   loadHealthSettings,
-  loadOllamaEndpointDefault,
+  loadOllamaEndpointDefaults,
   normalizeOllamaEndpoint,
   saveHealthSettings
 } from '../utils/health-settings';
@@ -85,8 +87,10 @@ export default {
       healthTimer: null,
       // The defaults while they are being read; why a failure to read them is also shown
       settings: { ...DEFAULT_HEALTH_SETTINGS },
-      // The chart's default Ollama endpoint (§6.8), from sr-chat-ollama-config;
-      // the static local endpoint before it is read and for older charts
+      // The chart's default Ollama endpoint (§6.8), from sr-chat-ollama-config:
+      // the parts the settings panel fields edit, and the assembled endpoint;
+      // the static local ones before they are read and for older charts
+      ollamaDefaultEndpointParts: { ...DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS },
       ollamaDefaultEndpoint: DEFAULT_AI_OLLAMA_URL,
       settingsError: null,
       showSettings: false,
@@ -133,11 +137,12 @@ export default {
     await Promise.all([
       this.$store.dispatch('management/findAll', { type: SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE }),
       this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER }).catch(() => []),
-      loadOllamaEndpointDefault(this.$store.dispatch)
-        .then((endpoint) => {
-          this.ollamaDefaultEndpoint = endpoint;
+      loadOllamaEndpointDefaults(this.$store.dispatch)
+        .then((parts) => {
+          this.ollamaDefaultEndpointParts = { ...parts };
+          this.ollamaDefaultEndpoint = buildOllamaProxyEndpoint(parts);
 
-          return loadHealthSettings(this.$store.dispatch, endpoint);
+          return loadHealthSettings(this.$store.dispatch, this.ollamaDefaultEndpoint);
         })
         .then((settings) => {
           this.settings = settings;
@@ -672,7 +677,8 @@ export default {
       <LizSettingsPanel
         v-if="showSettings"
         :value="settings"
-        :default-endpoint="ollamaDefaultEndpoint"
+        :default-endpoint-parts="ollamaDefaultEndpointParts"
+        :cluster-names="clusterNames"
         :models="health ? health.models : null"
         :save-status="settingsSaveStatus"
         :save-error="settingsSaveError"
