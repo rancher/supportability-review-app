@@ -2,17 +2,25 @@
 import { Banner } from '@components/Banner';
 import LabeledInput from '@components/Form/LabeledInput/LabeledInput.vue';
 import LabeledSelect from '@shell/components/form/LabeledSelect.vue';
-import { DEFAULT_AI_MODEL, DEFAULT_AI_OLLAMA_URL, normalizeOllamaEndpoint } from '../utils/health-settings';
+import {
+  DEFAULT_AI_MODEL,
+  DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS,
+  buildOllamaProxyEndpoint,
+  isValidOllamaProxyEndpointParts,
+  normalizeOllamaEndpoint,
+  parseOllamaProxyEndpoint
+} from '../utils/health-settings';
 
 // The two chat settings of §6.8 of the chat API design live in the same Engine
 // Settings ConfigMap as everything else on this page; only their edit form lives
 // here. The Extension reads the endpoint and model from the settings, and probes
-// the endpoint from the browser. The default endpoint is the chart's
-// sr-chat-ollama-config value, passed from the page.
+// the endpoint from the browser. The endpoint is edited as the four parts of a
+// Rancher service-proxy path (cluster, namespace, Service name, port); the
+// chart's sr-chat-ollama-config supplies the default parts.
 // The keys go through the page's saveHealthSettings, like HealthSettingsPanel does.
 
-// Adds `value` as it is when it is not one of `options`, so an endpoint the
-// browser probes (or a hand-written model name) is shown until another is picked
+// Adds `value` as it is when it is not one of `options`, so a namespace written
+// by someone else stays selectable until another is picked
 function withValue(options, value) {
   return options.some((o) => o.value === value) ? options : [...options, { label: value, value }];
 }
@@ -34,12 +42,19 @@ export default {
       type: Object,
       required: true
     },
-    // The chart's default endpoint in use (§6.8): the endpoint input compares
-    // against it to show the external-endpoint warning, and shows it as the
-    // placeholder. Falls back to the static local endpoint for older charts.
-    defaultEndpoint: {
-      type: String,
-      default: DEFAULT_AI_OLLAMA_URL
+    // The chart's default endpoint parts in use (§6.8): the fields start from
+    // them and compare their assembled endpoint against them. Falls back to the
+    // static local parts for older charts.
+    defaultEndpointParts: {
+      type: Object,
+      default: () => ({ ...DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS })
+    },
+    // All Rancher clusters by ID to display name; the cluster combo offers the
+    // downstream clusters and keeps the configured cluster selectable if it is
+    // local or no longer in the list
+    clusterNames: {
+      type: Object,
+      default: () => ({})
     },
     // The models the browser probe listed for the endpoint in use (§5.1): the
     // combo's suggestions. null while the endpoint is unreachable, when the
@@ -62,9 +77,20 @@ export default {
   emits: ['change', 'close'],
 
   data() {
+    const parsed = parseOllamaProxyEndpoint(this.value.aiOllamaUrl);
+    const parts = parsed || this.defaultEndpointParts;
+
     return {
-      aiOllamaUrl: this.value.aiOllamaUrl || this.defaultEndpoint,
+      clusterId: parts.clusterId,
+      namespace: parts.namespace,
+      service: parts.service,
+      port: parts.port,
       aiModel: this.value.aiModel || DEFAULT_AI_MODEL,
+      // Namespaces loaded from the selected cluster for the namespace combo
+      namespaceNames: [],
+      namespaceLoading: false,
+      namespaceError: null,
+      namespaceRequest: 0,
       // The keys changed since the last `change`
       dirty: {},
       timer: null
@@ -77,8 +103,7 @@ export default {
       return this.timer ? 'saving' : this.saveStatus;
     },
 
-    // Suggestions, not an allow list (§6.8): the endpoint is what is asked,
-    // whatever name is typed
+    // Suggestions, not an allow list (§6.8): the model asked is what is typed
     modelOptions() {
       return withValue(
         (this.models || []).map((value) => ({ label: value, value })),
@@ -86,19 +111,92 @@ export default {
       );
     },
 
+    defaultEndpoint() {
+      return buildOllamaProxyEndpoint(this.defaultEndpointParts);
+    },
+
+    endpointParts() {
+      return {
+        clusterId: String(this.clusterId ?? '').trim(),
+        namespace: String(this.namespace ?? '').trim(),
+        service: String(this.service ?? '').trim(),
+        port: Number(this.port)
+      };
+    },
+
+    isValidFields() {
+      return isValidOllamaProxyEndpointParts(this.endpointParts);
+    },
+
+    ollamaEndpoint() {
+      return buildOllamaProxyEndpoint(this.endpointParts);
+    },
+
     // What the endpoint is used for, shown wherever it is not the default
     isDefaultEndpoint() {
-      return normalizeOllamaEndpoint(this.aiOllamaUrl) === normalizeOllamaEndpoint(this.defaultEndpoint);
+      return (
+        this.isValidFields &&
+        normalizeOllamaEndpoint(this.ollamaEndpoint) === normalizeOllamaEndpoint(this.defaultEndpoint)
+      );
+    },
+
+    // An endpoint stored before the fields existed (an external URL) cannot be
+    // represented by them; it stays stored until the fields are saved over it
+    legacyExternalEndpoint() {
+      const stored = String(this.value.aiOllamaUrl ?? '').trim();
+
+      return !!stored && parseOllamaProxyEndpoint(stored) === null;
+    },
+
+    clusterOptions() {
+      const options = Object.entries(this.clusterNames || {})
+        .filter(([value]) => value !== 'local')
+        .map(([value, label]) => ({ label: label || value, value }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      const clusterId = this.endpointParts.clusterId;
+
+      if (options.some((o) => o.value === clusterId)) {
+        return options;
+      }
+
+      return [...options, { label: this.clusterNames[clusterId] || clusterId, value: clusterId }];
+    },
+
+    defaultClusterLabel() {
+      const clusterId = this.defaultEndpointParts.clusterId;
+
+      return this.clusterNames[clusterId] || clusterId;
+    },
+
+    namespaceOptions() {
+      return withValue(
+        this.namespaceNames.map((value) => ({ label: value, value })),
+        this.endpointParts.namespace
+      );
     }
   },
 
   watch: {
-    aiOllamaUrl() {
+    clusterId() {
+      this.changed('aiOllamaUrl');
+      this.loadNamespaces(this.clusterId);
+    },
+    namespace() {
+      this.changed('aiOllamaUrl');
+    },
+    service() {
+      this.changed('aiOllamaUrl');
+    },
+    port() {
       this.changed('aiOllamaUrl');
     },
     aiModel() {
       this.changed('aiModel');
     }
+  },
+
+  mounted() {
+    this.loadNamespaces(this.clusterId);
   },
 
   // Closing the panel right after a change still saves it
@@ -114,13 +212,16 @@ export default {
       this.scheduleSave();
     },
 
+    // The endpoint fields are saved only when they make a valid proxy path; the
+    // last valid endpoint stays in use while they are invalid
     changes() {
       const out = {};
 
-      for (const key of ['aiOllamaUrl', 'aiModel']) {
-        if (this.dirty[key]) {
-          out[key] = this[key].trim();
-        }
+      if (this.dirty.aiOllamaUrl && this.isValidFields) {
+        out.aiOllamaUrl = this.ollamaEndpoint;
+      }
+      if (this.dirty.aiModel) {
+        out.aiModel = this.aiModel.trim();
       }
 
       return out;
@@ -142,6 +243,53 @@ export default {
       this.timer = null;
       this.dirty = {};
       this.$emit('change', changes);
+    },
+
+    // Reads the namespaces of `clusterId` for the namespace combo; the configured
+    // namespace remains selectable if the read fails or the cluster is gone.
+    async loadNamespaces(clusterId) {
+      const id = String(clusterId ?? '').trim();
+
+      if (!id) {
+        this.namespaceNames = [];
+        this.namespaceError = null;
+        this.namespaceLoading = false;
+
+        return;
+      }
+
+      const request = ++this.namespaceRequest;
+
+      this.namespaceLoading = true;
+      this.namespaceError = null;
+
+      try {
+        const res = await this.$store.dispatch(
+          'management/request',
+          { url: `/k8s/clusters/${encodeURIComponent(id)}/api/v1/namespaces` },
+          { root: true }
+        );
+
+        if (request !== this.namespaceRequest) {
+          return;
+        }
+
+        this.namespaceNames = (res?.items || [])
+          .map((n) => n?.metadata?.name)
+          .filter((name) => typeof name === 'string' && name)
+          .sort((a, b) => a.localeCompare(b));
+      } catch (err) {
+        if (request !== this.namespaceRequest) {
+          return;
+        }
+
+        this.namespaceNames = [];
+        this.namespaceError = err?.message || err?._statusText || String(err);
+      } finally {
+        if (request === this.namespaceRequest) {
+          this.namespaceLoading = false;
+        }
+      }
     }
   },
 
@@ -166,15 +314,63 @@ export default {
     </div>
 
     <div class="field">
+      <LabeledSelect
+        v-model:value="clusterId"
+        :options="clusterOptions"
+        :label="t('sr.liz.settings.cluster')"
+        :placeholder="defaultClusterLabel"
+        :searchable="true"
+        data-testid="sr-liz-settings-cluster" />
+      <div class="hint">{{ t('sr.liz.settings.clusterHint') }}</div>
+    </div>
+
+    <div class="field">
+      <LabeledSelect
+        v-model:value="namespace"
+        :options="namespaceOptions"
+        :loading="namespaceLoading"
+        :taggable="true"
+        :searchable="true"
+        :label="t('sr.liz.settings.namespace')"
+        :placeholder="defaultEndpointParts.namespace"
+        data-testid="sr-liz-settings-namespace" />
+      <div v-if="namespaceError" class="hint text-error">
+        {{ t('sr.liz.settings.namespacesLoadFailed', { error: namespaceError }, true) }}
+      </div>
+      <div v-else class="hint">{{ t('sr.liz.settings.namespaceHint') }}</div>
+    </div>
+
+    <div class="field">
       <LabeledInput
-        v-model:value="aiOllamaUrl"
-        :maxlength="256"
-        :label="t('sr.liz.settings.endpoint')"
-        :placeholder="defaultEndpoint"
-        data-testid="sr-liz-settings-endpoint" />
-      <div class="hint">{{ t('sr.liz.settings.endpointHint') }}</div>
-      <Banner v-if="!isDefaultEndpoint" color="warning" data-testid="sr-liz-settings-external-warning">
-        {{ t('sr.liz.egress.externalWarning', { endpoint: aiOllamaUrl }, true) }}
+        v-model:value="service"
+        :maxlength="63"
+        :label="t('sr.liz.settings.service')"
+        :placeholder="defaultEndpointParts.service"
+        data-testid="sr-liz-settings-service" />
+      <div class="hint">{{ t('sr.liz.settings.serviceHint') }}</div>
+    </div>
+
+    <div class="field">
+      <LabeledInput
+        v-model:value.number="port"
+        type="number"
+        :min="1"
+        :max="65535"
+        :label="t('sr.liz.settings.port')"
+        :placeholder="String(defaultEndpointParts.port)"
+        data-testid="sr-liz-settings-port" />
+      <div class="hint">{{ t('sr.liz.settings.portHint') }}</div>
+    </div>
+
+    <div class="field">
+      <Banner v-if="legacyExternalEndpoint" color="warning" data-testid="sr-liz-settings-legacy-warning">
+        {{ t('sr.liz.settings.legacyExternalWarning', { endpoint: value.aiOllamaUrl }, true) }}
+      </Banner>
+      <Banner v-if="!isValidFields" color="error" data-testid="sr-liz-settings-endpoint-invalid">
+        {{ t('sr.liz.settings.endpointInvalid') }}
+      </Banner>
+      <Banner v-if="isValidFields && !isDefaultEndpoint" color="warning" data-testid="sr-liz-settings-external-warning">
+        {{ t('sr.liz.egress.externalWarning', { endpoint: ollamaEndpoint }, true) }}
       </Banner>
     </div>
 
