@@ -336,10 +336,21 @@ export default {
       return this.items.filter((i) => i.category === 'security' && i.fromReport);
     },
 
-    // The Upcoming deadlines list: dated items, soonest first
+    // Design 1's Overdue deadlines list: dated items whose deadline has
+    // passed (urgency below zero, the same rule whenLabel calls Overdue),
+    // oldest deadline first
+    overdueDeadlines() {
+      return this.items
+        .filter((i) => i.deadline && i.urgency !== undefined && i.urgency < 0)
+        .sort((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline))
+        .slice(0, 6);
+    },
+
+    // Design 1's Upcoming deadlines list: dated items whose deadline has not
+    // passed, soonest first
     deadlines() {
       return this.items
-        .filter((i) => i.deadline)
+        .filter((i) => i.deadline && (i.urgency === undefined || i.urgency >= 0))
         .sort((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline))
         .slice(0, 6);
     },
@@ -1166,8 +1177,25 @@ export default {
           </ul>
         </div>
 
-        <!-- Upcoming deadlines -->
-        <div class="dv-card" data-testid="sr-overview-deadlines">
+        <!-- Overdue deadlines, on design 1 only, above Upcoming deadlines -->
+        <div v-if="design === 1" class="dv-card" data-testid="sr-overview-overdue-deadlines">
+          <div class="dv-mini-head">
+            <span>{{ t('sr.dashboard.deadlines.overdueTitle') }}</span>
+          </div>
+          <ul class="dv-dl">
+            <li v-for="item in overdueDeadlines" :key="item.id">
+              <span class="d" :class="item.severity">{{ deadlineLabel(item) }}</span>
+              <span>{{ itemTitle(item) }}</span>
+            </li>
+          </ul>
+          <div v-if="!overdueDeadlines.length" class="dv-mini-lbl">
+            {{ t('sr.dashboard.deadlines.overdueEmpty') }}
+          </div>
+        </div>
+
+        <!-- Upcoming deadlines, on design 1 only; designs 2 and 3 do not
+             show this side card -->
+        <div v-if="design === 1" class="dv-card" data-testid="sr-overview-deadlines">
           <div class="dv-mini-head">
             <span>{{ t('sr.dashboard.deadlines.title') }}</span>
           </div>
