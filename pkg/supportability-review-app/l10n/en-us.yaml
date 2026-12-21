@@ -90,7 +90,7 @@ sr:
     designs:
       d1: '1 · Risk + Prime Fix'
       d2: '2 · Security Exposure'
-      d3: '3 · Countdown'
+      d3: '3 · Deadline'
     hints:
       d1: Top 5 risks. Each shows what happens if ignored and how Prime fixes it.
       d2: 'Leads with security: the CVE findings of your latest health check.'
@@ -202,6 +202,8 @@ sr:
       checksPassing: checks passing
       supported: on supported versions
     deadlines:
+      overdueTitle: Overdue deadlines
+      overdueEmpty: No deadlines have passed.
       title: Upcoming deadlines
       empty: No dated deadlines are known.
     primeAdds:
