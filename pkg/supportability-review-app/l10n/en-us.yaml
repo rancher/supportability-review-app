@@ -77,7 +77,7 @@ sr:
     failed: 'Failed: { error }'
     cancelled: Cancelled, no bundle downloaded
   dashboard:
-    title: Overview
+    title: Overview Dashboard
     subtitle: 'Rancher Manager {version} • {clusters} clusters • {nodes} nodes'
     lastScan: 'Last scan { when }'
     lastScanNever: No health check has been run yet
