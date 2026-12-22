@@ -14,7 +14,6 @@ import {
   buildOllamaProxyEndpoint,
   loadHealthSettings,
   loadOllamaEndpointDefaults,
-  normalizeOllamaEndpoint,
   saveHealthSettings
 } from '../utils/health-settings';
 import {
@@ -223,12 +222,6 @@ export default {
     // otherwise the chart's default endpoint
     ollamaEndpoint() {
       return this.settings?.aiOllamaUrl || this.ollamaDefaultEndpoint;
-    },
-
-    // An endpoint that is not the default (§5.1, §6.8): the questions/digest
-    // destination, shown wherever it is not the chart's Ollama endpoint
-    usesDefaultEndpoint() {
-      return normalizeOllamaEndpoint(this.ollamaEndpoint) === normalizeOllamaEndpoint(this.ollamaDefaultEndpoint);
     },
 
     modelTag() {
@@ -660,11 +653,7 @@ export default {
         </div>
 
         <!-- while the health state is not known, nothing is claimed here; the pill says it -->
-        <div v-if="health && !usesDefaultEndpoint" class="liz-egress-warning" data-testid="sr-liz-egress-warning">
-          <i class="icon icon-warning" />
-          <span v-clean-html="t('sr.liz.egress.external', { endpoint: ollamaEndpoint }, true)" />
-        </div>
-        <div v-else-if="health" class="liz-privacy-footer" data-testid="sr-liz-privacy">
+        <div v-if="health" class="liz-privacy-footer" data-testid="sr-liz-privacy">
           <span v-clean-html="t('sr.liz.egress.local', {}, true)" />
         </div>
       </div>
@@ -906,7 +895,6 @@ export default {
       }
     }
 
-    .liz-egress-warning,
     .liz-privacy-footer {
       margin-top: 10px;
       display: flex;
@@ -916,18 +904,6 @@ export default {
       text-align: center;
       font-size: 12px;
       color: var(--muted);
-    }
-
-    .liz-egress-warning {
-      // The warning as amber text is unreadable on a light page, so this is
-      // the filled chip again (the pill above, the engine page's status
-      // controls): the badge fills, the banner text sits on it.
-      width: fit-content;
-      margin: 10px auto 0;
-      padding: 6px 12px;
-      border-radius: var(--border-radius);
-      color: var(--on-warning-banner, var(--warning-text));
-      background: var(--warning-badge, var(--warning));
     }
   }
 }
