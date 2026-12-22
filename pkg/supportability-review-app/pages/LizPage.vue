@@ -1,11 +1,11 @@
 <script>
 import { MANAGEMENT } from '@shell/config/types';
 import Loading from '@shell/components/Loading';
+import { filterOnlyKubernetesClusters } from '@shell/utils/cluster';
 import { Banner } from '@components/Banner';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
 import LizSettingsPanel from '../components/LizSettingsPanel.vue';
-import { SUPPORTABILITY_REVIEW_PRODUCT_NAME, SUPPORTABILITY_REVIEW_CRD_IDS, SR_APP_PAGES } from '../config/types';
-import { HEALTH_CHECK_LABEL, HEALTH_CHECK_LABEL_VALUE } from '../utils/review-bundle';
+import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
 import {
   DEFAULT_AI_MODEL,
   DEFAULT_AI_OLLAMA_URL,
@@ -23,14 +23,13 @@ import {
   buildChatHistory,
   cancelActiveAnswers,
   conversation,
-  emptyChatDigest,
-  fetchChatDigest,
   fetchChatHealth,
   fetchOllamaModels,
   prepareAnswer,
   streamChatAnswer,
   trimHistory
 } from '../utils/chat';
+import { buildKubectlDigest } from '../utils/kubectl-digest';
 
 // The names of the user's date and time format preferences, as on the Engine page
 const DATE_FORMAT = 'date-format';
@@ -44,20 +43,12 @@ const HEALTH_REFRESH_MS = 30 * 1000;
 // message instead of being sent to Ollama.
 const QUESTION_MAX_BYTES = 4096;
 
-function createdAt(bundle) {
-  return Date.parse(bundle.metadata?.creationTimestamp) || 0;
-}
-
-// The operator's status.display.state, as on the Engine page
-function bundleState(bundle) {
-  return bundle.status?.display?.state || 'pending';
-}
-
-// The Liz chat page: the header shows what the backend store and the endpoint
-// the browser calls are doing (§5.1), the settings panel edits the two chat keys
-// (§6.8), the digest view shows the evidence an answer is grounded in (§5.5),
-// and the input sends questions: it reads the digest from the backend, builds
-// the prompt, and streams the Ollama completion into the bubble.
+// The Liz chat page: the header shows what the endpoint the browser calls and
+// the chat backend health are doing (§5.1), the settings panel edits the two
+// chat keys (§6.8), the digest view shows the evidence an answer is grounded
+// in (built live with kubectl reads), and the input sends questions: it builds
+// the live digest, prepares the prompt, and streams the Ollama completion into
+// the bubble.
 export default {
   name: 'LizPage',
 
@@ -89,6 +80,14 @@ export default {
       settingsSaveError: null,
       pendingSettings: null,
       question: '',
+      // The live digest built from kubectl reads, with its loading/error state;
+      // digestPromise is shared by the evidence panel and Submit so a question
+      // waits for the generation already running instead of starting another.
+      digest: null,
+      digestLoading: false,
+      digestError: null,
+      digestPromise: null,
+      digestRequest: 0,
       // The conversation. Stateless by design (§5.2): the backend never
       // keeps one, this array is the whole history — and it is the module's,
       // not this component's, so a trip to the Engine page and back returns
@@ -120,7 +119,6 @@ export default {
     }
 
     await Promise.all([
-      this.$store.dispatch('management/findAll', { type: SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE }),
       this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER }).catch(() => []),
       loadOllamaEndpointDefaults(this.$store.dispatch)
         .then((parts) => {
@@ -140,46 +138,11 @@ export default {
 
     // After the settings are read: the Ollama probe uses the configured endpoint.
     await this.refreshHealth();
+    // The digest fills in below on its own; the page shows right away.
+    this.ensureDigest().catch((err) => console.error('Failed to read the cluster digest:', err));
   },
 
   computed: {
-    // Read from the store, so a run completing shows up through the websocket watch
-    healthBundles() {
-      const all = this.$store.getters['management/all'](SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE) || [];
-
-      return all
-        .filter((b) => b.metadata?.labels?.[HEALTH_CHECK_LABEL] === HEALTH_CHECK_LABEL_VALUE)
-        .sort((a, b) => createdAt(b) - createdAt(a));
-    },
-
-    completedBundles() {
-      return this.healthBundles.filter((b) => bundleState(b) === 'completed');
-    },
-
-    // The newest completed run; answers are grounded in this result. Null when
-    // there is no result yet, and answers then carry an empty digest.
-    runBundle() {
-      return this.completedBundles[0] || null;
-    },
-
-    hasRuns() {
-      return !!this.completedBundles.length;
-    },
-
-    // A run exists but has not completed: the data is being collected, so the
-    // message asks to wait instead of asking to collect
-    hasBundles() {
-      return !!this.healthBundles.length;
-    },
-
-    // Where a customer without collected data is pointed to produce it
-    engineRoute() {
-      return {
-        name: `${SUPPORTABILITY_REVIEW_PRODUCT_NAME}-c-cluster-${SR_APP_PAGES.HEALTH_ENGINE}`,
-        params: { cluster: this.$route.params.cluster }
-      };
-    },
-
     dateTimeFormat() {
       return `${this.$store.getters['prefs/get'](DATE_FORMAT)} ${this.$store.getters['prefs/get'](TIME_FORMAT)}`;
     },
@@ -192,6 +155,27 @@ export default {
       }
 
       return out;
+    },
+
+    // The clusters the digest covers: the Engine settings' collectClusters when
+    // set, otherwise every Kubernetes cluster Rancher manages. Kubernetes
+    // version falls back to the management cluster when nodes cannot be read.
+    digestClusterInputs() {
+      const all =
+        filterOnlyKubernetesClusters(this.$store.getters['management/all'](MANAGEMENT.CLUSTER) || [], this.$store) ||
+        [];
+      const byId = {};
+
+      for (const cluster of all) {
+        byId[cluster.id] = cluster;
+      }
+      const configured = (this.settings.collectClusters || []).filter((id) => !!byId[id]);
+      const ids = configured.length ? configured : Object.keys(byId);
+
+      return ids.map((id) => ({
+        id,
+        k8sVersion: byId[id]?.kubernetesVersionRaw || byId[id]?.kubernetesVersion || ''
+      }));
     },
 
     // The header pill: backend store and browser Ollama probe states (§5.1),
@@ -259,8 +243,8 @@ export default {
     },
 
     // §5.2: sending is always possible; Ollama's own queue serializes concurrent
-    // answers. Without a Health & Compliance Engine result, the prompt carries
-    // an empty digest. An over-long question is caught here.
+    // answers. The prompt is grounded in the live digest built from kubectl
+    // reads; an over-long question is caught here.
     canSend() {
       return !this.questionTooLong && this.question.trim().length > 0;
     }
@@ -287,11 +271,51 @@ export default {
   },
 
   methods: {
-    // The run's name: the Engine page with this run picked in its Scan
-    // selector (`?run=` is read by that page), rather than the bundle's own
-    // detail page.
-    runRoute(bundle) {
-      return { ...this.engineRoute, query: { run: bundle.id } };
+    async buildDigest() {
+      const request = ++this.digestRequest;
+
+      this.digestLoading = true;
+      this.digestError = null;
+
+      try {
+        const digest = await buildKubectlDigest(this.digestClusterInputs);
+
+        if (request === this.digestRequest) {
+          this.digest = digest;
+          this.digestLoading = false;
+          this.digestError = null;
+        }
+
+        return digest;
+      } catch (err) {
+        if (request === this.digestRequest) {
+          this.digestLoading = false;
+          this.digestError = err?.message || String(err);
+        }
+        throw err;
+      }
+    },
+
+    // Generates the digest once per page session; the evidence panel and a
+    // question share the same promise. A failure clears the promise so the next
+    // question or Retry tries again.
+    ensureDigest() {
+      if (!this.digestPromise) {
+        const promise = this.buildDigest();
+
+        this.digestPromise = promise.catch((err) => {
+          this.digestPromise = null;
+          throw err;
+        });
+      }
+
+      return this.digestPromise;
+    },
+
+    retryDigest() {
+      this.digest = null;
+      this.digestPromise = null;
+      this.ensureDigest().catch((err) => console.error('Failed to read the cluster digest:', err));
     },
 
     async refreshHealth() {
@@ -392,7 +416,7 @@ export default {
         return;
       }
       const question = this.question.trim();
-      const runBundle = this.runBundle;
+      const digestReady = !!this.digest;
       const endpointSetting = this.ollamaEndpoint;
       const model = this.settings.aiModel || DEFAULT_AI_MODEL;
       const turns = buildChatHistory(this.messages);
@@ -404,7 +428,7 @@ export default {
         role: 'assistant',
         content: '',
         streaming: true,
-        stage: runBundle ? 'extracting' : 'preparing',
+        stage: digestReady ? 'preparing' : 'collecting',
         meta: null,
         error: null
       });
@@ -424,29 +448,21 @@ export default {
       };
 
       try {
-        let digest;
+        let digest = digestReady ? this.digest : null;
 
-        if (runBundle) {
-          const digestAnswer = await fetchChatDigest(runBundle.id, controller.signal);
-
+        if (!digest) {
+          try {
+            digest = await this.ensureDigest();
+          } catch (err) {
+            if (controller.signal.aborted) {
+              return;
+            }
+            console.error('Failed to build the cluster digest:', err);
+            throw new ChatError('digest_missing', 'the cluster digest could not be built');
+          }
           if (controller.signal.aborted) {
             return;
           }
-          if (digestAnswer.state !== 'ok') {
-            if (digestAnswer.state === 'not_found') {
-              throw new ChatError('digest_not_ready', 'the collection of this run has not finished');
-            }
-            if (digestAnswer.state === 'not_ready') {
-              throw new ChatError('digest_missing', 'the digest could not be prepared');
-            }
-            throw new ChatError(
-              'internal',
-              digestAnswer.state === 'error' ? digestAnswer.error : `digest state ${digestAnswer.state}`
-            );
-          }
-          digest = digestAnswer.digest;
-        } else {
-          digest = emptyChatDigest();
         }
 
         msg.stage = 'preparing';
@@ -601,39 +617,24 @@ export default {
           </div>
         </div>
 
-        <div v-if="runBundle" class="liz-evidence">
-          <div class="run-controls">
-            <span class="label">{{ t('sr.liz.run') }}</span>
-            <router-link
-              :to="runRoute(runBundle)"
-              :title="t('sr.liz.runEngineTooltip')"
-              data-testid="sr-liz-run-engine">
-              {{ runBundle.metadata.name }}
-            </router-link>
-          </div>
-          <LizDigestPanel :run="runBundle.id" :cluster-names="clusterNames" :date-format="dateTimeFormat" />
+        <div class="liz-evidence">
+          <LizDigestPanel
+            :digest="digest"
+            :loading="digestLoading"
+            :error="digestError"
+            :cluster-names="clusterNames"
+            :date-format="dateTimeFormat"
+            @retry="retryDigest" />
         </div>
       </div>
 
       <div class="liz-footer">
-        <div v-if="!hasRuns" class="liz-no-runs" data-testid="sr-liz-no-runs">
-          <i class="icon icon-info" />
-          <span>{{ t(hasBundles ? 'sr.liz.noRunsCollecting' : 'sr.liz.noRuns') }}</span>
-          <router-link
-            v-if="!hasBundles"
-            :to="engineRoute"
-            class="btn btn-sm role-primary"
-            data-testid="sr-liz-collect">
-            {{ t('sr.liz.noRunsCollect') }}
-          </router-link>
-        </div>
-
         <div class="liz-input-box">
           <input
             v-model="question"
             type="text"
             class="liz-input"
-            :placeholder="t(runBundle ? 'sr.liz.input.placeholder' : 'sr.liz.input.placeholderNoRun')"
+            :placeholder="t('sr.liz.input.placeholder')"
             :maxlength="$options.QUESTION_MAX_BYTES"
             data-testid="sr-liz-input"
             @keyup.enter="submit" />
@@ -837,35 +838,11 @@ export default {
         }
       }
     }
-
-    .liz-evidence {
-      .run-controls {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin-bottom: 10px;
-        font-size: 13px;
-        color: var(--muted);
-      }
-    }
   }
 
   .liz-footer {
     padding: 14px 24px 18px;
     border-top: 1px solid var(--border);
-
-    .liz-no-runs {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      margin-bottom: 10px;
-      padding: 8px 12px;
-      font-size: 13px;
-      color: var(--muted);
-      border: 1px dashed var(--border);
-      border-radius: var(--border-radius);
-    }
 
     .liz-input-box {
       display: flex;

@@ -1,0 +1,1161 @@
+// Builds the Liz digest from live cluster data read through kubectl_get's
+// transport (utils/kubectl.ts), without the Health & Compliance Engine and its
+// bundle store. The digest keeps the error vocabulary and selection contract the
+// prompt already expects; the rules below evaluate one resource list each, the
+// same one-resource-one-predicate shape the bundle detector uses.
+//
+// Fetch failures become FetchFailed digest errors instead of silence: a cluster
+// the user cannot read must not be mistaken for a healthy one.
+
+import { ChatDigest, ChatDigestCluster, ChatDigestError } from './chat';
+import { ACCEPT_JSON, KubectlError, KubectlGetArgs, requestKubectlResource } from './kubectl';
+
+export type KubectlDigestClusterInput = {
+  id: string;
+  /** Fallback Kubernetes version from the management cluster when nodes cannot be read */
+  k8sVersion?: string;
+};
+
+export const KUBECTL_DETECTOR_VERSION = 'kubectl-1';
+
+// Errors cite E1..En; the live digest has no run behind it.
+const LIVE_RUN_ID = 'live';
+
+const ERROR_CAP = 500;
+const SAMPLE_CAP = 3;
+const REF_CAP = 32;
+const FIELD_MAX = 240;
+const SAMPLE_LINE_MAX = 200;
+const DIGEST_TARGET_BYTES = 512 << 10;
+const DIGEST_MAX_BYTES = 1 << 20;
+const CERT_SOON_MS = 30 * 24 * 60 * 60 * 1000;
+const LIST_LIMIT = 500;
+const DIGEST_CLUSTER_CONCURRENCY = 3;
+
+const CERT_EVENT_REASON = 'CertificateExpirationWarning';
+const CERT_EVENT_FIELD_SELECTOR = `reason=${CERT_EVENT_REASON}`;
+const ISO_TIMESTAMP = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
+const CERT_FILE = /([^\s:]+\/[^\s:]+):\s*certificate/;
+
+type Severity = 'critical' | 'error' | 'warning';
+
+const SEVERITY_RANK: Record<Severity, number> = { critical: 0, error: 1, warning: 2 };
+
+// Every pattern emitted by the live digest maps to its component word.
+const COMPONENTS: Record<string, string> = {
+  NodeNotReady: 'k8s-node',
+  NodeDiskPressure: 'k8s-node',
+  NodeMemoryPressure: 'k8s-node',
+  NodePIDPressure: 'k8s-node',
+  NodeUnschedulable: 'k8s-node',
+  DeploymentUnavailable: 'k8s-workload',
+  DaemonSetUnavailable: 'k8s-workload',
+  PodCrashLoopBackOff: 'k8s-workload',
+  PodImagePullError: 'k8s-workload',
+  PodCreateContainerError: 'k8s-workload',
+  PodPending: 'k8s-workload',
+  PodFailed: 'k8s-workload',
+  PvcNotBound: 'k8s-storage',
+  LonghornVolumeDegraded: 'longhorn',
+  ClusterAgentNotReady: 'rancher',
+  RancherNodeNotReady: 'rancher',
+  FleetBundleNotApplied: 'rancher',
+  RancherBackupFailed: 'rancher',
+  CertExpired: 'cert',
+  CertExpiringSoon: 'cert',
+  FetchFailed: 'detector',
+  MoreErrors: 'detector'
+};
+
+type Observation = {
+  cluster: string;
+  component: string;
+  namespace: string;
+  node: string;
+  severity: Severity;
+  pattern: string;
+  firstSeen: string;
+  lastSeen: string;
+  sample: string;
+  ref: string;
+};
+
+type RuleContext = {
+  clusterId: string;
+  generatedAt: string;
+  observations: Observation[];
+};
+
+// Same rules the bundle detector applies before the digest is written: strip
+// control characters, cut every field, and keep bare IPs out of samples.
+function sanitize(value: string): string {
+  let out = '';
+
+  for (const ch of String(value ?? '')) {
+    const code = ch.charCodeAt(0);
+
+    out += code < 0x20 || code === 0x7f ? ' ' : ch;
+  }
+
+  return out;
+}
+
+function cut(value: string, max = FIELD_MAX): string {
+  const text = sanitize(value);
+
+  return text.length <= max ? text : text.slice(0, max);
+}
+
+const IPV4 = /\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/g;
+const IPV6 = /[0-9a-f]{1,4}(:[0-9a-f]{0,4}){4,}/gi;
+
+function maskIPs(value: string): string {
+  return String(value ?? '')
+    .replace(IPV6, 'x:x:x:x:x:x:x:x')
+    .replace(IPV4, 'x.x.x.x');
+}
+
+function parseTimeMs(value?: string): number | null {
+  const ms = Date.parse(String(value ?? ''));
+
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function isoOr(value: string | undefined, fallback: string): string {
+  const ms = parseTimeMs(value);
+
+  return ms === null ? fallback : new Date(ms).toISOString();
+}
+
+function str(value: any): string {
+  return String(value ?? '');
+}
+
+function num(value: any): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function condOf(conds: any, type: string): any | null {
+  if (!Array.isArray(conds)) {
+    return null;
+  }
+
+  return conds.find((cond) => cond?.type === type) || null;
+}
+
+function condLine(cond: any): string {
+  const type = str(cond?.type);
+  const status = str(cond?.status);
+  let line = `${type}=${status}`;
+
+  if (cond?.reason) {
+    line += ` reason=${str(cond.reason)}`;
+  }
+  if (cond?.message) {
+    line += ` message=${cut(str(cond.message), 120)}`;
+  }
+
+  return line;
+}
+
+function apiRef(path: string, pointer: string): string {
+  return pointer ? `${path}#${pointer}` : path;
+}
+
+function addObservation(
+  observations: Observation[],
+  clusterId: string,
+  generatedAt: string,
+  pattern: string,
+  severity: Severity,
+  namespace: string | undefined,
+  node: string | undefined,
+  sample: string,
+  ref: string,
+  firstSeen?: string,
+  lastSeen?: string
+): void {
+  observations.push({
+    cluster: clusterId,
+    component: COMPONENTS[pattern] || 'detector',
+    namespace: str(namespace),
+    node: str(node),
+    severity,
+    pattern,
+    firstSeen: isoOr(firstSeen, generatedAt),
+    lastSeen: isoOr(lastSeen, generatedAt),
+    sample: cut(maskIPs(sample), SAMPLE_LINE_MAX),
+    ref: ref ? cut(ref) : ''
+  });
+}
+
+// --- Resource rules -------------------------------------------------------
+
+function applyNodes(ctx: RuleContext, items: any[], path: string): { k8sVersion?: string; nodeCount: number } {
+  let version: string | undefined;
+
+  items.forEach((item, i) => {
+    const status = item?.status;
+    const name = str(item?.metadata?.name);
+
+    if (!version && status?.nodeInfo?.kubeletVersion) {
+      version = str(status.nodeInfo.kubeletVersion);
+    }
+    if (item?.spec?.unschedulable) {
+      addObservation(
+        ctx.observations,
+        ctx.clusterId,
+        ctx.generatedAt,
+        'NodeUnschedulable',
+        'warning',
+        undefined,
+        name,
+        `${name} spec.unschedulable=true`,
+        apiRef(path, `/items/${i}/spec/unschedulable`),
+        ctx.generatedAt,
+        ctx.generatedAt
+      );
+    }
+    if (!status) {
+      return;
+    }
+    const conditions = Array.isArray(status.conditions) ? status.conditions : [];
+
+    conditions.forEach((cond: any, j: number) => {
+      const type = str(cond?.type);
+      const condStatus = str(cond?.status);
+      let pattern = '';
+      let severity: Severity = 'warning';
+
+      switch (type) {
+        case 'Ready':
+          if (condStatus === 'False') {
+            pattern = 'NodeNotReady';
+            severity = 'critical';
+          }
+          break;
+        case 'DiskPressure':
+          if (condStatus === 'True') {
+            pattern = 'NodeDiskPressure';
+            severity = 'error';
+          }
+          break;
+        case 'MemoryPressure':
+          if (condStatus === 'True') {
+            pattern = 'NodeMemoryPressure';
+            severity = 'error';
+          }
+          break;
+        case 'PIDPressure':
+          if (condStatus === 'True') {
+            pattern = 'NodePIDPressure';
+            severity = 'error';
+          }
+          break;
+        default:
+          break;
+      }
+      if (!pattern) {
+        return;
+      }
+      addObservation(
+        ctx.observations,
+        ctx.clusterId,
+        ctx.generatedAt,
+        pattern,
+        severity,
+        undefined,
+        name,
+        condLine(cond),
+        apiRef(path, `/items/${i}/status/conditions/${j}`),
+        cond?.lastTransitionTime,
+        cond?.lastHeartbeatTime
+      );
+    });
+  });
+
+  return { k8sVersion: version, nodeCount: items.length };
+}
+
+function applyDeployments(ctx: RuleContext, items: any[], path: string): void {
+  items.forEach((item, i) => {
+    const spec = item?.spec;
+    const status = item?.status;
+
+    if (!spec || !status) {
+      return;
+    }
+    const want = typeof spec.replicas === 'number' ? spec.replicas : 1;
+    const available = num(status.availableReplicas);
+
+    if (available >= want) {
+      return;
+    }
+    const namespace = str(item?.metadata?.namespace);
+    const name = str(item?.metadata?.name);
+    const cond = condOf(status.conditions, 'Available') || condOf(status.conditions, 'Progressing');
+    const firstSeen = cond ? isoOr(cond.lastTransitionTime || cond.lastUpdateTime, ctx.generatedAt) : ctx.generatedAt;
+    const lastSeen = cond
+      ? isoOr(cond.lastUpdateTime || cond.lastTransitionTime || cond.lastHeartbeatTime, ctx.generatedAt)
+      : ctx.generatedAt;
+
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      'DeploymentUnavailable',
+      'error',
+      namespace,
+      undefined,
+      `${namespace}/${name} available=${available} want=${want}`,
+      apiRef(path, `/items/${i}/status/availableReplicas`),
+      firstSeen,
+      lastSeen
+    );
+  });
+}
+
+function applyDaemonSets(ctx: RuleContext, items: any[], path: string): void {
+  items.forEach((item, i) => {
+    const status = item?.status;
+
+    if (!status) {
+      return;
+    }
+    const ready = num(status.numberReady);
+    const want = num(status.desiredNumberScheduled);
+
+    if (ready >= want) {
+      return;
+    }
+    const namespace = str(item?.metadata?.namespace);
+    const name = str(item?.metadata?.name);
+
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      'DaemonSetUnavailable',
+      'error',
+      namespace,
+      undefined,
+      `${namespace}/${name} ready=${ready} want=${want}`,
+      apiRef(path, `/items/${i}/status/numberReady`),
+      ctx.generatedAt,
+      ctx.generatedAt
+    );
+  });
+}
+
+function applyPods(ctx: RuleContext, items: any[], path: string): void {
+  items.forEach((item, i) => {
+    const status = item?.status;
+
+    if (!status) {
+      return;
+    }
+    const namespace = str(item?.metadata?.namespace);
+    const name = str(item?.metadata?.name);
+    const nodeName = str(item?.spec?.nodeName);
+    const phase = str(status.phase);
+    const firstSeen = isoOr(status.startTime, ctx.generatedAt);
+    const lastSeen = ctx.generatedAt;
+
+    if (phase === 'Pending') {
+      addObservation(
+        ctx.observations,
+        ctx.clusterId,
+        ctx.generatedAt,
+        'PodPending',
+        'warning',
+        namespace,
+        nodeName,
+        `${namespace}/${name} phase=Pending`,
+        apiRef(path, `/items/${i}/status/phase`),
+        firstSeen,
+        lastSeen
+      );
+    } else if (phase === 'Failed') {
+      addObservation(
+        ctx.observations,
+        ctx.clusterId,
+        ctx.generatedAt,
+        'PodFailed',
+        'error',
+        namespace,
+        nodeName,
+        `${namespace}/${name} phase=Failed${status.reason ? ` reason=${str(status.reason)}` : ''}`,
+        apiRef(path, `/items/${i}/status/phase`),
+        firstSeen,
+        lastSeen
+      );
+    }
+
+    const statusArrays = [
+      { key: 'initContainerStatuses', items: status.initContainerStatuses },
+      { key: 'containerStatuses', items: status.containerStatuses }
+    ];
+
+    for (const array of statusArrays) {
+      if (!Array.isArray(array.items)) {
+        continue;
+      }
+      array.items.forEach((container: any, j: number) => {
+        const reason = str(container?.state?.waiting?.reason);
+        let pattern = '';
+        const severity: Severity = 'error';
+
+        switch (reason) {
+          case 'CrashLoopBackOff':
+            pattern = 'PodCrashLoopBackOff';
+            break;
+          case 'ImagePullBackOff':
+          case 'ErrImagePull':
+          case 'InvalidImageName':
+          case 'ErrImageNeverPull':
+            pattern = 'PodImagePullError';
+            break;
+          case 'CreateContainerConfigError':
+          case 'CreateContainerError':
+          case 'RunContainerError':
+            pattern = 'PodCreateContainerError';
+            break;
+          default:
+            break;
+        }
+        if (!pattern) {
+          return;
+        }
+        const restarts = num(container?.restartCount);
+        const message = str(container?.state?.waiting?.message);
+        const sample =
+          `${namespace}/${name} container=${str(container?.name)} waiting=${reason} restarts=${restarts}` +
+          (message ? ` message=${cut(message, 120)}` : '');
+
+        addObservation(
+          ctx.observations,
+          ctx.clusterId,
+          ctx.generatedAt,
+          pattern,
+          severity,
+          namespace,
+          nodeName,
+          sample,
+          apiRef(path, `/items/${i}/status/${array.key}/${j}/state/waiting/reason`),
+          firstSeen,
+          lastSeen
+        );
+      });
+    }
+  });
+}
+
+function applyPersistentVolumeClaims(ctx: RuleContext, items: any[], path: string): void {
+  items.forEach((item, i) => {
+    const status = item?.status;
+    const phase = str(status?.phase);
+
+    if (!status || !phase || phase === 'Bound') {
+      return;
+    }
+    const namespace = str(item?.metadata?.namespace);
+    const name = str(item?.metadata?.name);
+
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      'PvcNotBound',
+      'warning',
+      namespace,
+      undefined,
+      `${namespace}/${name} phase=${phase}`,
+      apiRef(path, `/items/${i}/status/phase`),
+      ctx.generatedAt,
+      ctx.generatedAt
+    );
+  });
+}
+
+function applyLonghornVolumes(ctx: RuleContext, items: any[], path: string): void {
+  items.forEach((item, i) => {
+    const status = item?.status;
+    const robustness = str(status?.robustness);
+
+    if (!status || !robustness || robustness === 'healthy') {
+      return;
+    }
+    const namespace = str(item?.metadata?.namespace);
+    const name = str(item?.metadata?.name);
+
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      'LonghornVolumeDegraded',
+      'error',
+      namespace,
+      undefined,
+      `${namespace}/${name} robustness=${robustness} state=${str(status.state)}`,
+      apiRef(path, `/items/${i}/status/robustness`),
+      ctx.generatedAt,
+      ctx.generatedAt
+    );
+  });
+}
+
+function certWarning(message: string): { expiry: string; filename?: string } | undefined {
+  let bestMs: number | undefined;
+  let bestExpiry: string | undefined;
+  let bestFilename: string | undefined;
+
+  for (const line of String(message ?? '').split('\n')) {
+    if (!line.includes('expire')) {
+      continue;
+    }
+    const stamps = line.match(ISO_TIMESTAMP);
+
+    if (!stamps) {
+      continue;
+    }
+    const expiry = stamps[stamps.length - 1];
+    const ms = Date.parse(expiry);
+
+    if (Number.isNaN(ms)) {
+      continue;
+    }
+    if (bestMs === undefined || ms < bestMs) {
+      bestMs = ms;
+      bestExpiry = expiry;
+      bestFilename = CERT_FILE.exec(line)?.[1];
+    }
+  }
+
+  if (bestMs === undefined || !bestExpiry) {
+    return undefined;
+  }
+
+  return { expiry: bestExpiry, filename: bestFilename };
+}
+
+function applyCertEvents(ctx: RuleContext, items: any[], path: string): void {
+  const generatedMs = parseTimeMs(ctx.generatedAt) ?? Date.now();
+
+  items.forEach((event, i) => {
+    if (str(event?.reason) !== CERT_EVENT_REASON) {
+      return;
+    }
+    const warning = certWarning(str(event?.message));
+
+    if (!warning) {
+      return;
+    }
+    const expiryMs = parseTimeMs(warning.expiry);
+
+    if (expiryMs === null) {
+      return;
+    }
+    const filename = warning.filename || 'certificate';
+    const nodeName = str(event?.involvedObject?.name);
+    const sample = `${filename} NotAfter=${warning.expiry}`;
+    const ref = apiRef(path, `/items/${i}/message`);
+
+    if (expiryMs < generatedMs) {
+      addObservation(
+        ctx.observations,
+        ctx.clusterId,
+        ctx.generatedAt,
+        'CertExpired',
+        'critical',
+        undefined,
+        nodeName,
+        sample,
+        ref,
+        warning.expiry,
+        ctx.generatedAt
+      );
+    } else if (expiryMs < generatedMs + CERT_SOON_MS) {
+      addObservation(
+        ctx.observations,
+        ctx.clusterId,
+        ctx.generatedAt,
+        'CertExpiringSoon',
+        'warning',
+        undefined,
+        nodeName,
+        sample,
+        ref,
+        ctx.generatedAt,
+        ctx.generatedAt
+      );
+    }
+  });
+}
+
+function applyManagementClusters(ctx: RuleContext, items: any[], path: string): void {
+  items.forEach((item, i) => {
+    const status = item?.status;
+
+    if (!status) {
+      return;
+    }
+    const cond = condOf(status.conditions, 'Ready');
+
+    if (cond && cond.status === 'True') {
+      return;
+    }
+    const name = str(item?.metadata?.name);
+    const line = cond ? condLine(cond) : 'no Ready condition';
+
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      'ClusterAgentNotReady',
+      'error',
+      undefined,
+      undefined,
+      `cluster ${name} ${line}`,
+      apiRef(path, `/items/${i}/status/conditions`),
+      cond ? isoOr(cond.lastUpdateTime || cond.lastTransitionTime, ctx.generatedAt) : ctx.generatedAt,
+      ctx.generatedAt
+    );
+  });
+}
+
+function applyManagementNodes(ctx: RuleContext, items: any[], path: string): void {
+  items.forEach((item, i) => {
+    const status = item?.status;
+
+    if (!status) {
+      return;
+    }
+    const cond = condOf(status.conditions, 'Ready');
+
+    if (cond && cond.status === 'True') {
+      return;
+    }
+    const name = str(item?.metadata?.name);
+    const line = cond ? condLine(cond) : 'no Ready condition';
+
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      'RancherNodeNotReady',
+      'error',
+      undefined,
+      name,
+      line,
+      apiRef(path, `/items/${i}/status/conditions`),
+      cond ? isoOr(cond.lastTransitionTime || cond.lastUpdateTime, ctx.generatedAt) : ctx.generatedAt,
+      ctx.generatedAt
+    );
+  });
+}
+
+function applyBundleDeployments(ctx: RuleContext, items: any[], path: string): void {
+  items.forEach((item, i) => {
+    const status = item?.status;
+
+    if (!status) {
+      return;
+    }
+    const cond = condOf(status.conditions, 'Deployed');
+
+    if (cond && cond.status === 'True') {
+      return;
+    }
+    const namespace = str(item?.metadata?.namespace);
+    const name = str(item?.metadata?.name);
+    const line = cond ? condLine(cond) : 'no Deployed condition';
+
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      'FleetBundleNotApplied',
+      'warning',
+      namespace,
+      undefined,
+      `${namespace}/${name} ${line}`,
+      apiRef(path, `/items/${i}/status/conditions`),
+      cond ? isoOr(cond.lastUpdateTime || cond.lastTransitionTime, ctx.generatedAt) : ctx.generatedAt,
+      ctx.generatedAt
+    );
+  });
+}
+
+function applyBackups(ctx: RuleContext, items: any[], path: string): void {
+  items.forEach((item, i) => {
+    const status = item?.status;
+
+    if (!status) {
+      return;
+    }
+    const ready = condOf(status.conditions, 'Ready');
+    const stalled = condOf(status.conditions, 'Stalled');
+    const failedReady = ready && ready.status === 'False';
+    const stalledTrue = stalled && stalled.status === 'True';
+
+    if (!failedReady && !stalledTrue) {
+      return;
+    }
+    const name = str(item?.metadata?.name);
+    let line = `backup ${name}`;
+
+    if (ready) {
+      line += ` ${condLine(ready)}`;
+    }
+    if (stalledTrue) {
+      line += ' Stalled=True';
+    }
+
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      'RancherBackupFailed',
+      'error',
+      undefined,
+      undefined,
+      line,
+      apiRef(path, `/items/${i}/status/conditions`),
+      ready ? isoOr(ready.lastTransitionTime || ready.lastUpdateTime, ctx.generatedAt) : ctx.generatedAt,
+      ctx.generatedAt
+    );
+  });
+}
+
+type SourceDefinition = {
+  key: string;
+  args: KubectlGetArgs;
+  optional: boolean;
+};
+
+const REQUIRED_SOURCES: SourceDefinition[] = [
+  { key: 'nodes', args: { resource: 'nodes', limit: LIST_LIMIT }, optional: false },
+  { key: 'deployments', args: { resource: 'deployments.apps', limit: LIST_LIMIT }, optional: false },
+  { key: 'daemonsets', args: { resource: 'daemonsets.apps', limit: LIST_LIMIT }, optional: false },
+  { key: 'pods', args: { resource: 'pods', limit: LIST_LIMIT }, optional: false },
+  { key: 'pvcs', args: { resource: 'persistentvolumeclaims', limit: LIST_LIMIT }, optional: false },
+  {
+    key: 'events',
+    args: {
+      resource: 'events',
+      limit: LIST_LIMIT,
+      fieldSelector: CERT_EVENT_FIELD_SELECTOR
+    },
+    optional: false
+  },
+  // Optional CRDs may not exist on every cluster; a missing one is simply absent.
+  { key: 'volumes', args: { resource: 'volumes.longhorn.io', limit: LIST_LIMIT }, optional: true }
+];
+
+// Rancher's own resources live on the upstream cluster only.
+const RANCHER_SOURCES: SourceDefinition[] = [
+  { key: 'mgmtClusters', args: { resource: 'clusters.management.cattle.io', limit: LIST_LIMIT }, optional: true },
+  { key: 'mgmtNodes', args: { resource: 'nodes.management.cattle.io', limit: LIST_LIMIT }, optional: true },
+  {
+    key: 'bundleDeployments',
+    args: { resource: 'bundledeployments.fleet.cattle.io', limit: LIST_LIMIT },
+    optional: true
+  },
+  { key: 'backups', args: { resource: 'backups.resources.cattle.io', limit: LIST_LIMIT }, optional: true }
+];
+
+type SourceOutcome = { ok: true; items: any[]; path: string } | { ok: false; error: string; unknown: boolean };
+
+async function fetchList(clusterId: string, args: KubectlGetArgs, signal?: AbortSignal): Promise<SourceOutcome> {
+  try {
+    const result = await requestKubectlResource(clusterId, args, ACCEPT_JSON, signal);
+
+    if (!Array.isArray(result.data?.items)) {
+      return { ok: false, error: 'response has no items', unknown: false };
+    }
+
+    return { ok: true, items: result.data.items, path: result.path };
+  } catch (err: any) {
+    const code = err instanceof KubectlError ? err.code : '';
+    const message = err instanceof KubectlError ? err.message : err?.message || String(err);
+
+    return { ok: false, error: message, unknown: code === 'unknown_resource' };
+  }
+}
+
+function applySourceRule(
+  ctx: RuleContext,
+  key: string,
+  items: any[],
+  path: string
+): { k8sVersion?: string; nodeCount?: number } {
+  switch (key) {
+    case 'nodes':
+      return applyNodes(ctx, items, path);
+    case 'deployments':
+      applyDeployments(ctx, items, path);
+      break;
+    case 'daemonsets':
+      applyDaemonSets(ctx, items, path);
+      break;
+    case 'pods':
+      applyPods(ctx, items, path);
+      break;
+    case 'pvcs':
+      applyPersistentVolumeClaims(ctx, items, path);
+      break;
+    case 'events':
+      applyCertEvents(ctx, items, path);
+      break;
+    case 'volumes':
+      applyLonghornVolumes(ctx, items, path);
+      break;
+    case 'mgmtClusters':
+      applyManagementClusters(ctx, items, path);
+      break;
+    case 'mgmtNodes':
+      applyManagementNodes(ctx, items, path);
+      break;
+    case 'bundleDeployments':
+      applyBundleDeployments(ctx, items, path);
+      break;
+    case 'backups':
+      applyBackups(ctx, items, path);
+      break;
+    default:
+      break;
+  }
+
+  return {};
+}
+
+async function collectCluster(
+  input: KubectlDigestClusterInput,
+  generatedAt: string,
+  signal?: AbortSignal
+): Promise<{ cluster: ChatDigestCluster; observations: Observation[] }> {
+  const clusterId = str(input.id).trim();
+  const fallbackVersion = str(input.k8sVersion);
+  // Keep the optional Longhorn source last in REQUIRED_SOURCES; local adds the
+  // Rancher CR sources after it.
+  const sources = clusterId === 'local' ? [...REQUIRED_SOURCES, ...RANCHER_SOURCES] : REQUIRED_SOURCES;
+  const outcomes = await Promise.all(sources.map((source) => fetchList(clusterId, source.args, signal)));
+  const observations: Observation[] = [];
+  const ctx: RuleContext = { clusterId, generatedAt, observations };
+  let version = fallbackVersion;
+  let nodeCount = 0;
+
+  outcomes.forEach((outcome, index) => {
+    const source = sources[index];
+
+    if (!outcome.ok) {
+      if (outcome.unknown && source.optional) {
+        return;
+      }
+
+      addObservation(
+        observations,
+        clusterId,
+        generatedAt,
+        'FetchFailed',
+        'warning',
+        undefined,
+        undefined,
+        `${source.args.resource}: ${outcome.error}`,
+        '',
+        generatedAt,
+        generatedAt
+      );
+
+      return;
+    }
+    const meta = applySourceRule(ctx, source.key, outcome.items, outcome.path);
+
+    if (source.key === 'nodes') {
+      version = meta.k8sVersion || fallbackVersion;
+      nodeCount = meta.nodeCount ?? outcome.items.length;
+    }
+  });
+
+  return {
+    cluster: {
+      id: cut(clusterId),
+      k8sVersion: cut(version),
+      nodeCount
+    },
+    observations
+  };
+}
+
+// --- Aggregation, sorting and caps ----------------------------------------
+
+type ErrorAggregation = {
+  base: Observation;
+  count: number;
+  firstMs: number;
+  lastMs: number;
+  firstSeen: string;
+  lastSeen: string;
+  samples: string[];
+  refs: string[];
+};
+
+function aggregateObservations(observations: Observation[]): ChatDigestError[] {
+  const byKey = new Map<string, ErrorAggregation>();
+  const order: string[] = [];
+
+  for (const obs of observations) {
+    const key = [obs.cluster, obs.component, obs.pattern, obs.namespace, obs.node].join('\u0000');
+    const firstMs = parseTimeMs(obs.firstSeen);
+    const lastMs = parseTimeMs(obs.lastSeen);
+    let aggregate = byKey.get(key);
+
+    if (!aggregate) {
+      aggregate = {
+        base: obs,
+        count: 0,
+        firstMs: firstMs === null ? 0 : firstMs,
+        lastMs: lastMs === null ? 0 : lastMs,
+        firstSeen: obs.firstSeen,
+        lastSeen: obs.lastSeen,
+        samples: [],
+        refs: []
+      };
+      byKey.set(key, aggregate);
+      order.push(key);
+    }
+    aggregate.count++;
+
+    const first = firstMs === null ? aggregate.firstMs : firstMs;
+    const last = lastMs === null ? aggregate.lastMs : lastMs;
+
+    if (first < aggregate.firstMs) {
+      aggregate.firstMs = first;
+      aggregate.firstSeen = obs.firstSeen;
+    }
+    if (last > aggregate.lastMs) {
+      aggregate.lastMs = last;
+      aggregate.lastSeen = obs.lastSeen;
+    }
+    if (aggregate.samples.length < SAMPLE_CAP && obs.sample) {
+      aggregate.samples.push(cut(obs.sample, SAMPLE_LINE_MAX));
+    }
+    if (aggregate.refs.length < REF_CAP && obs.ref) {
+      aggregate.refs.push(cut(obs.ref));
+    }
+  }
+
+  const errors: ChatDigestError[] = [];
+
+  for (const key of order) {
+    const aggregate = byKey.get(key);
+
+    if (!aggregate) {
+      continue;
+    }
+    const base = aggregate.base;
+    const error: ChatDigestError = {
+      id: '',
+      cluster: cut(base.cluster),
+      component: base.component,
+      severity: base.severity,
+      pattern: base.pattern,
+      count: aggregate.count,
+      firstSeen: aggregate.firstSeen,
+      lastSeen: aggregate.lastSeen,
+      sample: aggregate.samples,
+      refs: aggregate.refs
+    };
+
+    if (base.namespace) {
+      error.namespace = cut(base.namespace);
+    }
+    if (base.node) {
+      error.node = cut(base.node);
+    }
+
+    errors.push(error);
+  }
+
+  return errors;
+}
+
+function sortErrors(errors: ChatDigestError[]): void {
+  errors.sort((a, b) => {
+    const ra = SEVERITY_RANK[a.severity as Severity] ?? 3;
+    const rb = SEVERITY_RANK[b.severity as Severity] ?? 3;
+
+    if (ra !== rb) {
+      return ra - rb;
+    }
+    const ta = parseTimeMs(a.lastSeen) ?? 0;
+    const tb = parseTimeMs(b.lastSeen) ?? 0;
+
+    if (ta !== tb) {
+      return tb - ta;
+    }
+
+    return (
+      compareText(a.cluster, b.cluster) ||
+      compareText(a.pattern, b.pattern) ||
+      compareText(a.namespace || '', b.namespace || '') ||
+      compareText(a.node || '', b.node || '')
+    );
+  });
+}
+
+function capErrors(errors: ChatDigestError[], limit: number): ChatDigestError[] {
+  if (errors.length <= limit) {
+    return errors;
+  }
+  const kept = errors.slice(0, limit);
+  const dropped = errors.slice(limit);
+  const samples: string[] = [];
+  const more: ChatDigestError = {
+    id: '',
+    cluster: '',
+    component: 'detector',
+    severity: 'warning',
+    pattern: 'MoreErrors',
+    count: dropped.length,
+    firstSeen: dropped[0].firstSeen,
+    lastSeen: dropped[0].lastSeen,
+    sample: samples,
+    refs: []
+  };
+
+  for (const error of dropped) {
+    const firstMs = parseTimeMs(error.firstSeen);
+    const lastMs = parseTimeMs(error.lastSeen);
+    const moreFirst = parseTimeMs(more.firstSeen);
+    const moreLast = parseTimeMs(more.lastSeen);
+
+    if (firstMs !== null && (moreFirst === null || firstMs < moreFirst)) {
+      more.firstSeen = error.firstSeen;
+    }
+    if (lastMs !== null && (moreLast === null || lastMs > moreLast)) {
+      more.lastSeen = error.lastSeen;
+    }
+    if (samples.length < SAMPLE_CAP) {
+      samples.push(cut(`${error.pattern} in ${error.cluster || '-'}`, SAMPLE_LINE_MAX));
+    }
+  }
+
+  return [...kept, more];
+}
+
+function byteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
+function fitDigest(digest: ChatDigest, errors: ChatDigestError[]): ChatDigestError[] {
+  let limit = ERROR_CAP;
+
+  while (true) {
+    const kept = capErrors(errors, limit);
+
+    digest.errors = kept;
+
+    const bytes = byteLength(JSON.stringify(digest));
+
+    if (bytes <= DIGEST_MAX_BYTES || limit === 0) {
+      if (bytes > DIGEST_TARGET_BYTES) {
+        console.warn(`[SR] the live digest is over its ${DIGEST_TARGET_BYTES} byte goal at ${bytes} bytes`);
+      }
+
+      return kept;
+    }
+    limit = Math.floor(limit / 2);
+  }
+}
+
+function idErrors(errors: ChatDigestError[]): ChatDigestError[] {
+  errors.forEach((error, index) => {
+    error.id = `E${index + 1}`;
+  });
+
+  return errors;
+}
+
+// eslint-disable-next-line no-unused-vars
+type MapRunner<T, R> = (value: T) => Promise<R>;
+
+async function mapLimited<T, R>(items: T[], concurrency: number, fn: MapRunner<T, R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Math.max(1, Math.min(concurrency, items.length));
+
+  const run = async () => {
+    while (true) {
+      const index = next++;
+
+      if (index >= items.length) {
+        return;
+      }
+      results[index] = await fn(items[index]);
+    }
+  };
+
+  await Promise.all(Array.from({ length: workers }, run));
+
+  return results;
+}
+
+// Reads every cluster in `clusters` and returns the live digest. Per-source
+// failures become FetchFailed errors; the digest itself is always produced.
+export async function buildKubectlDigest(
+  clusters: KubectlDigestClusterInput[],
+  signal?: AbortSignal
+): Promise<ChatDigest> {
+  if (signal?.aborted) {
+    throw new KubectlError('cancelled', 'digest generation was cancelled');
+  }
+
+  const generatedAt = new Date().toISOString();
+  const versions = new Map<string, string>();
+
+  for (const input of clusters || []) {
+    const id = str(input?.id).trim();
+
+    if (id && !versions.has(id)) {
+      versions.set(id, str(input?.k8sVersion));
+    }
+  }
+
+  const ids = [...versions.keys()].sort();
+  const results = await mapLimited(ids, DIGEST_CLUSTER_CONCURRENCY, (id) =>
+    collectCluster({ id, k8sVersion: versions.get(id) }, generatedAt, signal)
+  );
+
+  if (signal?.aborted) {
+    throw new KubectlError('cancelled', 'digest generation was cancelled');
+  }
+
+  const observations: Observation[] = [];
+  const clusterEntries: ChatDigestCluster[] = [];
+
+  for (const result of results) {
+    clusterEntries.push(result.cluster);
+    observations.push(...result.observations);
+  }
+
+  const errors = aggregateObservations(observations);
+
+  sortErrors(errors);
+
+  const digest: ChatDigest = {
+    runId: LIVE_RUN_ID,
+    generatedAt,
+    clusters: clusterEntries,
+    errors: [],
+    detectorVersion: KUBECTL_DETECTOR_VERSION
+  };
+
+  digest.errors = idErrors(fitDigest(digest, errors));
+
+  return digest;
+}
