@@ -1159,24 +1159,6 @@ export default {
           </div>
         </div>
 
-        <!-- What Prime adds (static; the details live on the Rancher site),
-             on Community builds only, like the upsell banner -->
-        <div v-if="isPrime !== true" class="dv-card">
-          <div class="dv-mini-head">
-            <span>{{ t('sr.dashboard.primeAdds.title') }}</span>
-            <button type="button" class="ov-link dv-link-btn" @click="benefitsOpen = true">
-              {{ t('sr.dashboard.upsell.allBenefits') }}
-              <i class="icon icon-chevron-right" />
-            </button>
-          </div>
-          <ul class="dv-ben-list">
-            <li>{{ t('sr.dashboard.primeAdds.l1') }}</li>
-            <li>{{ t('sr.dashboard.primeAdds.l2') }}</li>
-            <li>{{ t('sr.dashboard.primeAdds.l3') }}</li>
-            <li>{{ t('sr.dashboard.primeAdds.l4') }}</li>
-          </ul>
-        </div>
-
         <!-- Overdue deadlines, on design 1 only, above Upcoming deadlines -->
         <div v-if="design === 1" class="dv-card" data-testid="sr-overview-overdue-deadlines">
           <div class="dv-mini-head">
@@ -1206,6 +1188,25 @@ export default {
             </li>
           </ul>
           <div v-if="!deadlines.length" class="dv-mini-lbl">{{ t('sr.dashboard.deadlines.empty') }}</div>
+        </div>
+
+        <!-- What Prime adds (static; the details live on the Rancher site),
+             on Community builds only, like the upsell banner. Under Upcoming
+             deadlines on design 1; designs 2 and 3 have no deadline cards -->
+        <div v-if="isPrime !== true" class="dv-card">
+          <div class="dv-mini-head">
+            <span>{{ t('sr.dashboard.primeAdds.title') }}</span>
+            <button type="button" class="ov-link dv-link-btn" @click="benefitsOpen = true">
+              {{ t('sr.dashboard.upsell.allBenefits') }}
+              <i class="icon icon-chevron-right" />
+            </button>
+          </div>
+          <ul class="dv-ben-list">
+            <li>{{ t('sr.dashboard.primeAdds.l1') }}</li>
+            <li>{{ t('sr.dashboard.primeAdds.l2') }}</li>
+            <li>{{ t('sr.dashboard.primeAdds.l3') }}</li>
+            <li>{{ t('sr.dashboard.primeAdds.l4') }}</li>
+          </ul>
         </div>
       </div>
     </div>
