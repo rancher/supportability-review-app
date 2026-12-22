@@ -44,9 +44,6 @@ export type OllamaChatRequest = {
 export type ChatMessage = {
   role: 'user' | 'assistant';
   content: string;
-  // The run a question was asked against; it is what lets the page keep
-  // showing a run as deleted instead of silently moving to its successor
-  run?: string;
   streaming?: boolean;
   stage?: string | null;
   meta?: ChatAnswerMeta | null;
@@ -174,6 +171,18 @@ export type ChatDigest = {
   errors: ChatDigestError[];
   detectorVersion: string;
 };
+
+// The digest handed to the model when no Health & Compliance Engine result
+// exists: an empty result, with no clusters, failed checks, or errors.
+export function emptyChatDigest(): ChatDigest {
+  return {
+    runId: '',
+    clusters: [],
+    failedChecks: [],
+    errors: [],
+    detectorVersion: ''
+  };
+}
 
 // The digest answer, split by what the UI can say about it (§5.5): not_found is
 // a run the store has no bundle of (including one still collecting; the digest

@@ -1,8 +1,6 @@
 <script>
-import day from 'dayjs';
 import { MANAGEMENT } from '@shell/config/types';
 import Loading from '@shell/components/Loading';
-import ShellSelect from '@shell/components/form/Select';
 import { Banner } from '@components/Banner';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
 import LizSettingsPanel from '../components/LizSettingsPanel.vue';
@@ -25,6 +23,7 @@ import {
   buildChatHistory,
   cancelActiveAnswers,
   conversation,
+  emptyChatDigest,
   fetchChatDigest,
   fetchChatHealth,
   fetchOllamaModels,
@@ -44,13 +43,6 @@ const HEALTH_REFRESH_MS = 30 * 1000;
 // `question`'s limit, enforced client-side so an oversized question is a local
 // message instead of being sent to Ollama.
 const QUESTION_MAX_BYTES = 4096;
-
-// What every completed run this browser has seen looked like (name, date), kept
-// at module scope like the conversation so a trip to the Engine page does not
-// lose it. When a run the chat refers to is deleted, this is what lets the page
-// still name and date it as deleted instead of quietly showing the next run.
-const knownRuns = new Map();
-const KNOWN_RUNS_MAX = 100;
 
 function createdAt(bundle) {
   return Date.parse(bundle.metadata?.creationTimestamp) || 0;
@@ -72,7 +64,6 @@ export default {
   components: {
     Loading,
     Banner,
-    ShellSelect,
     LizDigestPanel,
     LizSettingsPanel
   },
@@ -97,12 +88,6 @@ export default {
       settingsSaveStatus: null,
       settingsSaveError: null,
       pendingSettings: null,
-      // The run questions and this view refer to; null follows the newest completed run
-      selectedRunId: null,
-      // Set when the selector is moved past the run the conversation was
-      // asking, which stops that run from being kept in view as deleted; the
-      // next question pins the view to its run again
-      movedFromChatRun: false,
       question: '',
       // The conversation. Stateless by design (§5.2): the backend never
       // keeps one, this array is the whole history — and it is the module's,
@@ -171,48 +156,10 @@ export default {
       return this.healthBundles.filter((b) => bundleState(b) === 'completed');
     },
 
-    // §8.5: without a completed run there is nothing to ground an answer in, so
-    // the input is disabled with an explanation; with one, the newest is the
-    // default. A run the conversation asked is never quietly replaced by a
-    // newer one once it is gone: it stays in view, marked deleted, so answers
-    // about it are not read as answers about its successor.
+    // The newest completed run; answers are grounded in this result. Null when
+    // there is no result yet, and answers then carry an empty digest.
     runBundle() {
-      const live = (id) => this.completedBundles.find((b) => b.id === id) || null;
-
-      if (this.selectedRunId) {
-        return live(this.selectedRunId) || this.deletedRun(this.selectedRunId) || this.completedBundles[0] || null;
-      }
-
-      const asked = this.lastChatRun;
-
-      if (asked && !this.movedFromChatRun && !live(asked)) {
-        const gone = this.deletedRun(asked);
-
-        if (gone) {
-          return gone;
-        }
-      }
-
       return this.completedBundles[0] || null;
-    },
-
-    // The run of the newest question; the conversation outlives the run it refers to
-    lastChatRun() {
-      for (let i = this.messages.length - 1; i >= 0; i--) {
-        const m = this.messages[i];
-
-        if (m.role === 'user' && m.run) {
-          return m.run;
-        }
-      }
-
-      return null;
-    },
-
-    // The run in view has no bundle in the store anymore: its name is plain
-    // text, there is no digest to show, and no new question can ground on it
-    isDeletedRun() {
-      return !!this.runBundle && !this.completedBundles.some((b) => b.id === this.runBundle.id);
     },
 
     hasRuns() {
@@ -235,51 +182,6 @@ export default {
 
     dateTimeFormat() {
       return `${this.$store.getters['prefs/get'](DATE_FORMAT)} ${this.$store.getters['prefs/get'](TIME_FORMAT)}`;
-    },
-
-    runOptions() {
-      const format = this.dateTimeFormat;
-      const options = this.completedBundles.map((b, i) => ({
-        label:
-          i === 0
-            ? this.t(
-                'sr.liz.latestRun',
-                { date: day(b.status?.timestamp || b.metadata?.creationTimestamp).format(format) },
-                true
-              )
-            : day(b.status?.timestamp || b.metadata?.creationTimestamp).format(format),
-        value: b.id
-      }));
-
-      // The deleted run in view stays in the list, so the selector keeps
-      // showing what the conversation is about rather than jumping elsewhere
-      if (this.isDeletedRun) {
-        options.push({
-          label: this.t(
-            'sr.liz.deletedRun',
-            {
-              date: day(this.runBundle.status?.timestamp || this.runBundle.metadata?.creationTimestamp).format(format)
-            },
-            true
-          ),
-          value: this.runBundle.id
-        });
-      }
-
-      return options;
-    },
-
-    selectedRun: {
-      get() {
-        return this.runBundle?.id || null;
-      },
-      set(id) {
-        this.selectedRunId = id === this.completedBundles[0]?.id ? null : id;
-
-        // The user moved on from the conversation's run; a deleted one no
-        // longer holds the view
-        this.movedFromChatRun = true;
-      }
     },
 
     clusterNames() {
@@ -356,34 +258,11 @@ export default {
       return this.questionBytes > QUESTION_MAX_BYTES;
     },
 
-    // §5.2: with a run selected, sending is always possible; Ollama's own queue
-    // serializes concurrent answers. Without one, nothing can ground an answer
-    // (§8.5), and an over-long question is caught here.
+    // §5.2: sending is always possible; Ollama's own queue serializes concurrent
+    // answers. Without a Health & Compliance Engine result, the prompt carries
+    // an empty digest. An over-long question is caught here.
     canSend() {
-      return !!this.runBundle && !this.isDeletedRun && !this.questionTooLong && this.question.trim().length > 0;
-    }
-  },
-
-  watch: {
-    // Keep what every run this page sees completed looked like, so one that
-    // later disappears can still be named and dated as deleted
-    completedBundles: {
-      handler(bundles) {
-        for (const b of bundles) {
-          if (!knownRuns.has(b.id)) {
-            knownRuns.set(b.id, {
-              name: b.metadata?.name,
-              ts: b.status?.timestamp || b.metadata?.creationTimestamp
-            });
-          }
-        }
-
-        // A long-lived SPA session must not grow this forever
-        while (knownRuns.size > KNOWN_RUNS_MAX) {
-          knownRuns.delete(knownRuns.keys().next().value);
-        }
-      },
-      immediate: true
+      return !this.questionTooLong && this.question.trim().length > 0;
     }
   },
 
@@ -413,15 +292,6 @@ export default {
     // detail page.
     runRoute(bundle) {
       return { ...this.engineRoute, query: { run: bundle.id } };
-    },
-
-    // The shape of `runBundle` for a run whose bundle is gone: just enough of
-    // what it was to display it as deleted, or null if this browser never saw
-    // it (then there is nothing to show as deleted and the view falls through)
-    deletedRun(id) {
-      const seen = knownRuns.get(id);
-
-      return seen ? { id, metadata: { name: seen.name, creationTimestamp: seen.ts } } : null;
     },
 
     async refreshHealth() {
@@ -522,23 +392,19 @@ export default {
         return;
       }
       const question = this.question.trim();
-      const run = this.runBundle.id;
+      const runBundle = this.runBundle;
       const endpointSetting = this.ollamaEndpoint;
       const model = this.settings.aiModel || DEFAULT_AI_MODEL;
       const turns = buildChatHistory(this.messages);
       const { history, truncated } = trimHistory(turns);
 
       this.question = '';
-      // The run rides along with the question: if its data is deleted while the
-      // chat lives on, the view keeps showing that run as deleted (§8.5's
-      // newest-run default would otherwise silently move the ground to another)
-      this.messages.push({ role: 'user', content: question, run });
-      this.movedFromChatRun = false;
+      this.messages.push({ role: 'user', content: question });
       this.messages.push({
         role: 'assistant',
         content: '',
         streaming: true,
-        stage: 'extracting',
+        stage: runBundle ? 'extracting' : 'preparing',
         meta: null,
         error: null
       });
@@ -558,24 +424,30 @@ export default {
       };
 
       try {
-        const digestAnswer = await fetchChatDigest(run, controller.signal);
+        let digest;
 
-        if (controller.signal.aborted) {
-          return;
-        }
-        if (digestAnswer.state !== 'ok') {
-          if (digestAnswer.state === 'not_found') {
-            throw new ChatError('digest_not_ready', 'the collection of this run has not finished');
+        if (runBundle) {
+          const digestAnswer = await fetchChatDigest(runBundle.id, controller.signal);
+
+          if (controller.signal.aborted) {
+            return;
           }
-          if (digestAnswer.state === 'not_ready') {
-            throw new ChatError('digest_missing', 'the digest could not be prepared');
+          if (digestAnswer.state !== 'ok') {
+            if (digestAnswer.state === 'not_found') {
+              throw new ChatError('digest_not_ready', 'the collection of this run has not finished');
+            }
+            if (digestAnswer.state === 'not_ready') {
+              throw new ChatError('digest_missing', 'the digest could not be prepared');
+            }
+            throw new ChatError(
+              'internal',
+              digestAnswer.state === 'error' ? digestAnswer.error : `digest state ${digestAnswer.state}`
+            );
           }
-          throw new ChatError(
-            'internal',
-            digestAnswer.state === 'error' ? digestAnswer.error : `digest state ${digestAnswer.state}`
-          );
+          digest = digestAnswer.digest;
+        } else {
+          digest = emptyChatDigest();
         }
-        const digest = digestAnswer.digest;
 
         msg.stage = 'preparing';
         const prepared = prepareAnswer(question, digest, history, truncated, model);
@@ -732,27 +604,14 @@ export default {
         <div v-if="runBundle" class="liz-evidence">
           <div class="run-controls">
             <span class="label">{{ t('sr.liz.run') }}</span>
-            <ShellSelect
-              v-if="runOptions.length"
-              v-model:value="selectedRun"
-              class="run-select"
-              :options="runOptions"
-              :searchable="false"
-              :compact="true"
-              data-testid="sr-liz-run" />
-            <span v-if="isDeletedRun" data-testid="sr-liz-run-deleted">{{ t('sr.liz.deleted') }}</span>
             <router-link
-              v-else
               :to="runRoute(runBundle)"
               :title="t('sr.liz.runEngineTooltip')"
               data-testid="sr-liz-run-engine">
               {{ runBundle.metadata.name }}
             </router-link>
           </div>
-          <Banner v-if="isDeletedRun" color="info" data-testid="sr-liz-run-deleted-note">
-            {{ t('sr.liz.runDeleted', { name: runBundle.metadata.name }) }}
-          </Banner>
-          <LizDigestPanel v-else :run="runBundle.id" :cluster-names="clusterNames" :date-format="dateTimeFormat" />
+          <LizDigestPanel :run="runBundle.id" :cluster-names="clusterNames" :date-format="dateTimeFormat" />
         </div>
       </div>
 
@@ -769,21 +628,12 @@ export default {
           </router-link>
         </div>
 
-        <div class="liz-input-box" :class="{ disabled: !runBundle || isDeletedRun }">
+        <div class="liz-input-box">
           <input
             v-model="question"
             type="text"
             class="liz-input"
-            :placeholder="
-              t(
-                isDeletedRun
-                  ? 'sr.liz.input.placeholderDeleted'
-                  : runBundle
-                    ? 'sr.liz.input.placeholder'
-                    : 'sr.liz.input.placeholderNoRun'
-              )
-            "
-            :disabled="!runBundle || isDeletedRun"
+            :placeholder="t(runBundle ? 'sr.liz.input.placeholder' : 'sr.liz.input.placeholderNoRun')"
             :maxlength="$options.QUESTION_MAX_BYTES"
             data-testid="sr-liz-input"
             @keyup.enter="submit" />
@@ -996,10 +846,6 @@ export default {
         margin-bottom: 10px;
         font-size: 13px;
         color: var(--muted);
-
-        .run-select {
-          width: 220px;
-        }
       }
     }
   }
@@ -1032,10 +878,6 @@ export default {
 
       &:focus-within {
         border-color: var(--primary);
-      }
-
-      &.disabled {
-        opacity: 0.6;
       }
 
       .liz-input {

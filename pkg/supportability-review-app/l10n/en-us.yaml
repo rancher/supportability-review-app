@@ -423,19 +423,14 @@ sr:
     resetTooltip: Clear this conversation and start over
     intro: Ask Liz about your clusters, grounded in the results of a health check run. Answers arrive as a stream from the Ollama endpoint. Below you can see the evidence of the newest run, and in Settings the endpoint it goes to.
     send: Send
-    latestRun: '{ date } (Latest)'
     run: 'Run:'
     runEngineTooltip: Show this run in the Health & Compliance Engine
-    deleted: Deleted
-    deletedRun: '{ date } (Deleted)'
-    runDeleted: The collected data of { name } has been deleted, so it cannot ground a new answer. The answers above are about this run; pick another run to keep asking.
-    noRuns: Liz answers from collected data, and none has been collected yet.
-    noRunsCollecting: Liz answers from collected data, which is being collected right now. Ask once a run completes.
+    noRuns: No Health & Compliance Engine result has been collected yet. Liz answers from an empty result until one completes.
+    noRunsCollecting: A Health & Compliance Engine run is being collected right now. Liz answers from an empty result until it completes.
     noRunsCollect: Collect data with the Health & Compliance Engine
     input:
       placeholder: Ask Liz a question (100% local)...
-      placeholderNoRun: There is no collected data yet...
-      placeholderDeleted: This run's data has been deleted — pick another run...
+      placeholderNoRun: Ask Liz a question (no result yet — using an empty result)...
     answer:
       queued: Thinking…
       empty: '(no answer text)'
