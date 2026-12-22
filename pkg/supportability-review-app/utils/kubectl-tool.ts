@@ -1,11 +1,14 @@
-// The LLM-facing kubectl_get tool. The Liz chat attaches KUBECTL_GET_TOOL to
-// each Ollama request and runs its tool loop in chat.ts, executing each call
-// with executeKubectlToolCall, passing the clusters the digest covers so the
-// model cannot read outside the conversation's context.
+// The LLM-facing kubectl tools: kubectl_get, kubectl_logs and
+// kubectl_api_resources. The Liz chat attaches them to each Ollama request and
+// runs its tool loop in chat.ts, executing each call with
+// executeKubectlToolCall, passing the clusters the digest covers so the model
+// cannot read outside the conversation's context.
 
-import { kubectlGet, KubectlGetArgs } from './kubectl';
+import { kubectlApiResources, kubectlGet, kubectlLogs, KubectlGetArgs } from './kubectl';
 
 export const KUBECTL_GET_TOOL_NAME = 'kubectl_get';
+export const KUBECTL_LOGS_TOOL_NAME = 'kubectl_logs';
+export const KUBECTL_API_RESOURCES_TOOL_NAME = 'kubectl_api_resources';
 
 export const KUBECTL_GET_TOOL = {
   type: 'function',
@@ -67,6 +70,84 @@ export const KUBECTL_GET_TOOL = {
   }
 };
 
+export const KUBECTL_LOGS_TOOL = {
+  type: 'function',
+  function: {
+    name: KUBECTL_LOGS_TOOL_NAME,
+    description:
+      'Read the logs of one pod in a Rancher-managed cluster through the Rancher proxy. ' +
+      'Specify namespace and pod; use container when the pod has more than one container. ' +
+      'Use tailLines, sinceSeconds and grep to narrow the returned log text.',
+    parameters: {
+      type: 'object',
+      properties: {
+        clusterId: {
+          type: 'string',
+          description:
+            'The cluster ID used in the Rancher proxy path, for example local or c-xxxxx. ' +
+            'Use the id field from the digest clusters list, not the display name.'
+        },
+        namespace: {
+          type: 'string',
+          description: 'Namespace of the pod.'
+        },
+        pod: {
+          type: 'string',
+          description: 'Pod name.'
+        },
+        container: {
+          type: 'string',
+          description: 'Container name; omit when the pod has a single container.'
+        },
+        tailLines: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 500,
+          description: 'Number of most recent log lines to return; default 200, capped at 500.'
+        },
+        sinceSeconds: {
+          type: 'integer',
+          minimum: 1,
+          description: 'Return only logs newer than this many seconds relative to now.'
+        },
+        grep: {
+          type: 'string',
+          description: 'JavaScript regular expression applied line by line after fetching.'
+        }
+      },
+      required: ['clusterId', 'namespace', 'pod']
+    }
+  }
+};
+
+export const KUBECTL_API_RESOURCES_TOOL = {
+  type: 'function',
+  function: {
+    name: KUBECTL_API_RESOURCES_TOOL_NAME,
+    description:
+      'List the API resources available in a Rancher-managed cluster through the Rancher proxy, ' +
+      'including core resources and CRDs. Use this when you do not know a resource or CRD name to ' +
+      'pass to kubectl_get. Returns a table of RESOURCE, SHORTNAMES, NAMESPACED and KIND; ' +
+      'each RESOURCE value can be passed directly as kubectl_get resource.',
+    parameters: {
+      type: 'object',
+      properties: {
+        clusterId: {
+          type: 'string',
+          description:
+            'The cluster ID used in the Rancher proxy path, for example local or c-xxxxx. ' +
+            'Use the id field from the digest clusters list, not the display name.'
+        },
+        grep: {
+          type: 'string',
+          description: 'JavaScript regular expression applied line by line, for example a CRD name or API group.'
+        }
+      },
+      required: ['clusterId']
+    }
+  }
+};
+
 export type KubectlToolCall = {
   /** Flattened tool call ({ name, arguments }) */
   name?: string;
@@ -85,8 +166,19 @@ function optionalString(args: Record<string, any>, key: string): string | undefi
   return typeof value === 'string' ? value : undefined;
 }
 
-function optionalLimit(args: Record<string, any>): number | undefined {
-  const value = args.limit;
+function optionalTrimmedString(args: Record<string, any>, key: string): string | undefined {
+  const value = optionalString(args, key);
+
+  if (value === undefined) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+
+  return trimmed ? trimmed : undefined;
+}
+
+function optionalNumber(args: Record<string, any>, key: string): number | undefined {
+  const value = args[key];
 
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
@@ -102,7 +194,14 @@ export async function executeKubectlToolCall(
   const functionCall = call?.function;
   const toolName = functionCall?.name ?? call?.name ?? '';
 
-  if (!call || toolName !== KUBECTL_GET_TOOL_NAME) {
+  if (
+    !call ||
+    !(
+      toolName === KUBECTL_GET_TOOL_NAME ||
+      toolName === KUBECTL_LOGS_TOOL_NAME ||
+      toolName === KUBECTL_API_RESOURCES_TOOL_NAME
+    )
+  ) {
     return `error: unknown tool "${toolName}"`;
   }
 
@@ -112,11 +211,11 @@ export async function executeKubectlToolCall(
   try {
     args = typeof rawArguments === 'string' ? JSON.parse(rawArguments) : rawArguments;
   } catch (err: any) {
-    return `error: invalid ${KUBECTL_GET_TOOL_NAME} arguments: ${err?.message || String(err)}`;
+    return `error: invalid ${toolName} arguments: ${err?.message || String(err)}`;
   }
 
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
-    return `error: invalid ${KUBECTL_GET_TOOL_NAME} arguments`;
+    return `error: invalid ${toolName} arguments`;
   }
 
   const clusterId = typeof args.clusterId === 'string' ? args.clusterId.trim() : '';
@@ -128,25 +227,58 @@ export async function executeKubectlToolCall(
     return `error: cluster "${clusterId}" is not available`;
   }
 
-  const resource = typeof args.resource === 'string' ? args.resource.trim() : '';
+  switch (toolName) {
+    case KUBECTL_GET_TOOL_NAME: {
+      const resource = typeof args.resource === 'string' ? args.resource.trim() : '';
 
-  if (!resource) {
-    return 'error: resource is required';
+      if (!resource) {
+        return 'error: resource is required';
+      }
+      if (args.output !== undefined && args.output !== 'yaml' && args.output !== 'table') {
+        return 'error: output must be "yaml" or "table"';
+      }
+
+      const kubectlArgs: KubectlGetArgs = {
+        resource,
+        namespace: optionalString(args, 'namespace'),
+        name: optionalString(args, 'name'),
+        labelSelector: optionalString(args, 'labelSelector'),
+        fieldSelector: optionalString(args, 'fieldSelector'),
+        limit: optionalNumber(args, 'limit'),
+        output: args.output === 'yaml' ? 'yaml' : args.output === 'table' ? 'table' : undefined,
+        grep: optionalString(args, 'grep')
+      };
+
+      return kubectlGet(clusterId, kubectlArgs, signal);
+    }
+    case KUBECTL_LOGS_TOOL_NAME: {
+      const namespace = typeof args.namespace === 'string' ? args.namespace.trim() : '';
+
+      if (!namespace) {
+        return 'error: namespace is required';
+      }
+      const pod = typeof args.pod === 'string' ? args.pod.trim() : '';
+
+      if (!pod) {
+        return 'error: pod is required';
+      }
+
+      return kubectlLogs(
+        clusterId,
+        {
+          namespace,
+          pod,
+          container: optionalTrimmedString(args, 'container'),
+          tailLines: optionalNumber(args, 'tailLines'),
+          sinceSeconds: optionalNumber(args, 'sinceSeconds'),
+          grep: optionalString(args, 'grep')
+        },
+        signal
+      );
+    }
+    case KUBECTL_API_RESOURCES_TOOL_NAME:
+      return kubectlApiResources(clusterId, { grep: optionalString(args, 'grep') }, signal);
+    default:
+      return `error: unknown tool "${toolName}"`;
   }
-  if (args.output !== undefined && args.output !== 'yaml' && args.output !== 'table') {
-    return 'error: output must be "yaml" or "table"';
-  }
-
-  const kubectlArgs: KubectlGetArgs = {
-    resource,
-    namespace: optionalString(args, 'namespace'),
-    name: optionalString(args, 'name'),
-    labelSelector: optionalString(args, 'labelSelector'),
-    fieldSelector: optionalString(args, 'fieldSelector'),
-    limit: optionalLimit(args),
-    output: args.output === 'yaml' ? 'yaml' : args.output === 'table' ? 'table' : undefined,
-    grep: optionalString(args, 'grep')
-  };
-
-  return kubectlGet(clusterId, kubectlArgs, signal);
 }
