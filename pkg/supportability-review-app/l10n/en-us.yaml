@@ -451,7 +451,7 @@ sr:
       store: The bundle store cannot be reached
       ollama: The model endpoint cannot be reached
     egress:
-      local: '<strong>100% Local & Air-Gapped:</strong> answers are produced by your own Ollama through the Rancher proxy. Nothing leaves the Rancher environment.'
+      local: '<strong>100% Local:</strong> answers are produced by your own Ollama through the Rancher proxy. Nothing leaves the Rancher environment.'
       externalWarning: 'This endpoint is outside the default Ollama endpoint: questions and digests would be sent to { endpoint }.'
     digest:
       title: Evidence for answers
