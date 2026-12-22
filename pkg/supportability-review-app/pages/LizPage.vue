@@ -174,6 +174,7 @@ export default {
 
       return ids.map((id) => ({
         id,
+        name: byId[id]?.nameDisplay || id,
         k8sVersion: byId[id]?.kubernetesVersionRaw || byId[id]?.kubernetesVersion || ''
       }));
     },
@@ -471,9 +472,15 @@ export default {
         msg.meta = prepared.meta;
 
         msg.stage = 'generating';
-        await streamChatAnswer(endpointSetting, prepared.request, controller, (text) => {
-          msg.content += text;
-        });
+        await streamChatAnswer(
+          endpointSetting,
+          prepared.request,
+          controller,
+          (text) => {
+            msg.content += text;
+          },
+          prepared.meta.clusters
+        );
       } catch (err) {
         if (controller.signal.aborted && !(err instanceof ChatError && err.code === 'llm_timeout')) {
           // Reset canceled this answer; the conversation it wrote to is gone.

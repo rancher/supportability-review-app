@@ -1,7 +1,7 @@
-// The LLM-facing kubectl_get tool. The Extension does not run a tool loop yet;
-// when it does, add KUBECTL_GET_TOOL to the Ollama request's `tools` array and
-// execute each tool call with executeKubectlToolCall, passing the clusters the
-// digest covers so the model cannot read outside the conversation's context.
+// The LLM-facing kubectl_get tool. The Liz chat attaches KUBECTL_GET_TOOL to
+// each Ollama request and runs its tool loop in chat.ts, executing each call
+// with executeKubectlToolCall, passing the clusters the digest covers so the
+// model cannot read outside the conversation's context.
 
 import { kubectlGet, KubectlGetArgs } from './kubectl';
 
@@ -21,7 +21,9 @@ export const KUBECTL_GET_TOOL = {
       properties: {
         clusterId: {
           type: 'string',
-          description: 'The cluster ID used in the Rancher proxy path, for example local or c-xxxxx.'
+          description:
+            'The cluster ID used in the Rancher proxy path, for example local or c-xxxxx. ' +
+            'Use the id field from the digest clusters list, not the display name.'
         },
         resource: {
           type: 'string',
