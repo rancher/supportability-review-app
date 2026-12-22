@@ -421,26 +421,19 @@ sr:
     subtitle: AI Assistant • In-Cluster Inference (0 Bytes External Egress)
     reset: Reset Chat
     resetTooltip: Clear this conversation and start over
-    intro: Ask Liz about your clusters, grounded in the results of a health check run. Answers arrive as a stream from the Ollama endpoint. Below you can see the evidence of the newest run, and in Settings the endpoint it goes to.
+    intro: Ask Liz about your clusters, grounded in live cluster data read with kubectl. Answers arrive as a stream from the Ollama endpoint. Below you can see the evidence digest, and in Settings the endpoint it goes to.
     send: Send
-    run: 'Run:'
-    runEngineTooltip: Show this run in the Health & Compliance Engine
-    noRuns: No Health & Compliance Engine result has been collected yet. Liz answers from an empty result until one completes.
-    noRunsCollecting: A Health & Compliance Engine run is being collected right now. Liz answers from an empty result until it completes.
-    noRunsCollect: Collect data with the Health & Compliance Engine
     input:
       placeholder: Ask Liz a question (100% local)...
-      placeholderNoRun: Ask Liz a question (no result yet — using an empty result)...
     answer:
       queued: Thinking…
       empty: '(no answer text)'
       stage:
-        extracting: Reading this run's logs into its digest…
+        collecting: Reading cluster data into the digest…
         preparing: Picking the evidence for the answer…
         generating: Asking the model…
       error:
-        digest_not_ready: The collection of this run has not finished, so Liz cannot answer from it yet.
-        digest_missing: The run's digest could not be prepared. Ask again; if it keeps failing, the detection needs a look.
+        digest_missing: The cluster data digest could not be built. Ask again; if it keeps failing, the cluster API needs a look.
         llm_unreachable: The inference endpoint cannot be reached, so no answer could be produced. Ask again once it is back.
         llm_timeout: The model took too long to answer. Ask again, or narrow the question.
         internal: Liz could not finish this answer.
@@ -463,13 +456,12 @@ sr:
       externalWarning: 'This endpoint is outside the default Ollama endpoint: questions and digests would be sent to { endpoint }.'
     digest:
       title: Evidence for answers
-      loading: Reading the run's digest. The first read generates it, which takes a moment.
-      notReady: The collection of this run has not finished, so there is no digest to show yet.
-      failed: 'The digest could not be read: { error }'
+      generated: 'Generated { when }'
+      loading: Reading live cluster data into the digest…
+      failed: 'The digest could not be built: { error }'
       retry: Retry
-      noErrors: No errors were detected in this run.
+      noErrors: No errors were detected in the live cluster data.
       detector: 'detector { version }'
-      failedChecks: '{ count } checks failed to run for this digest.'
       columns:
         id: ID
         severity: Severity

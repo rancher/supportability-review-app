@@ -1,11 +1,12 @@
-// The digest reads and Ollama transport of the Liz chat: chat-backend extracts
-// a digest from the bundle files; the Extension builds the prompt from it and
-// calls Ollama from the browser through the Rancher service proxy, using the
-// browser session cookie. The digest reads stay on chat-backend under
-// CHAT_BACKEND_URL.
+// The digest selection and Ollama transport of the Liz chat: the Extension
+// builds the digest from live kubectl reads (utils/kubectl-digest.ts), selects
+// the evidence for a question from it, and calls Ollama from the browser through
+// the Rancher service proxy, using the browser session cookie. chat-backend is
+// only asked for healthz here.
 
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
 import { normalizeOllamaEndpoint } from './health-settings';
+import { KUBECTL_GET_TOOL } from './kubectl-tool';
 
 // The §5.2 history caps. The prompt trims the conversation to these limits and
 // reports the cut in meta.truncated.
@@ -25,7 +26,7 @@ const OLLAMA_PROBE_TIMEOUT_MS = 5 * 1000;
 const SYSTEM_PROMPT =
   'Answer using only the facts in the digest. ' +
   'When the digest gives no basis, say "I cannot determine from the detected errors". ' +
-  'Cite errors with their E<id> and failed checks with their checkId. Answer in English.';
+  'Cite errors with their E<id>. Answer in English.';
 
 export type ChatHistoryTurn = { role: 'user' | 'assistant'; content: string };
 export type OllamaChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
@@ -36,7 +37,12 @@ export type OllamaChatRequest = {
   stream: boolean;
   temperature: number;
   options: { num_ctx: number };
+  /** Tool definitions; CHAT_TOOLS carries kubectl_get for when the tool loop lands */
+  tools?: any[];
 };
+
+/** The tools the future LLM tool loop attaches to OllamaChatRequest.tools */
+export const CHAT_TOOLS = [KUBECTL_GET_TOOL];
 
 // A conversation message as the Liz page keeps it. While an answer streams, the
 // assistant message carries its state: the last stage, the meta once it has
@@ -140,13 +146,6 @@ export type ChatDigestCluster = {
   nodeCount: number;
 };
 
-export type ChatDigestFailedCheck = {
-  cluster: string;
-  checkId: string;
-  state: string;
-  text: string;
-};
-
 // One detected error, citable as its id (E1..En) in answers (§4).
 export type ChatDigestError = {
   id: string;
@@ -164,65 +163,13 @@ export type ChatDigestError = {
 };
 
 export type ChatDigest = {
+  /** The digest source: the live digest uses "live" */
   runId: string;
   generatedAt?: string;
   clusters: ChatDigestCluster[];
-  failedChecks: ChatDigestFailedCheck[];
   errors: ChatDigestError[];
   detectorVersion: string;
 };
-
-// The digest handed to the model when no Health & Compliance Engine result
-// exists: an empty result, with no clusters, failed checks, or errors.
-export function emptyChatDigest(): ChatDigest {
-  return {
-    runId: '',
-    clusters: [],
-    failedChecks: [],
-    errors: [],
-    detectorVersion: ''
-  };
-}
-
-// The digest answer, split by what the UI can say about it (§5.5): not_found is
-// a run the store has no bundle of (including one still collecting; the digest
-// of a completed run is generated lazily on this read, §6.7), not_ready is the
-// store not being able to answer, error anything else (a proxy failure, a 400
-// from a name the store rejects).
-export type ChatDigestAnswer =
-  | { state: 'ok'; digest: ChatDigest }
-  | { state: 'not_found' }
-  | { state: 'not_ready' }
-  | { state: 'error'; error: string };
-
-export async function fetchChatDigest(run: string, signal?: AbortSignal): Promise<ChatDigestAnswer> {
-  let response: Response;
-
-  try {
-    response = await fetch(`${CHAT_BACKEND_URL}digests/${encodeURIComponent(run)}`, {
-      headers: { Accept: 'application/json' },
-      signal
-    });
-  } catch (err: any) {
-    return { state: 'error', error: err?.message || String(err) };
-  }
-
-  if (response.status === 404) {
-    return { state: 'not_found' };
-  }
-  if (response.status === 409) {
-    return { state: 'not_ready' };
-  }
-  if (!response.ok) {
-    return { state: 'error', error: `HTTP ${response.status}` };
-  }
-
-  try {
-    return { state: 'ok', digest: await response.json() };
-  } catch (err: any) {
-    return { state: 'error', error: err?.message || String(err) };
-  }
-}
 
 type PromptSelection = {
   clusters: ChatDigestCluster[];
@@ -289,7 +236,6 @@ function digestJSON(digest: ChatDigest, selection: PromptSelection): string {
   return JSON.stringify({
     runId: digest.runId,
     clusters: selection.clusters,
-    failedChecks: digest.failedChecks ?? [],
     errors: selection.errors
   });
 }

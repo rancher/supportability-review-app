@@ -1,12 +1,10 @@
 <script>
 import day from 'dayjs';
 import { Banner } from '@components/Banner';
-import { fetchChatDigest } from '../utils/chat';
 
-// The evidence view of §5.5: what a chat answer about this run would be grounded
-// in. Reading it also shows the lazy trigger of §6.7 at work: the first read of
-// a completed run's digest generates it in the backend, so the panel can sit in
-// its loading state for a moment before the answer arrives.
+// The evidence view: what a chat answer is grounded in. The digest is built by
+// the page from live kubectl reads, so the panel only renders it and the page
+// owns loading and retry.
 
 export default {
   name: 'LizDigestPanel',
@@ -14,12 +12,21 @@ export default {
   components: { Banner },
 
   props: {
-    // The run to show the digest of; null when there is nothing to show
-    run: {
+    // The live digest; null while it is loading or failed
+    digest: {
+      type: Object,
+      default: null
+    },
+    loading: {
+      type: Boolean,
+      default: false
+    },
+    // Why the digest could not be built, or null
+    error: {
       type: String,
       default: null
     },
-    // Cluster names by id, to label the digest's clusters like the Engine page does
+    // Cluster names by id, to label the digest's clusters
     clusterNames: {
       type: Object,
       default: () => ({})
@@ -31,56 +38,11 @@ export default {
     }
   },
 
-  data() {
-    return {
-      loading: false,
-      // The last answer of fetchChatDigest, or null before the first one
-      answer: null,
-      // Guards against a slow digest of an old run overwriting a newer selection
-      request: 0
-    };
-  },
-
-  computed: {
-    digest() {
-      return this.answer?.state === 'ok' ? this.answer.digest : null;
-    }
-  },
-
-  watch: {
-    run: {
-      handler(run) {
-        if (run) {
-          this.load(run);
-        }
-      },
-      immediate: true
-    }
-  },
+  emits: ['retry'],
 
   methods: {
-    async load(run) {
-      const request = ++this.request;
-
-      this.loading = true;
-
-      try {
-        const answer = await fetchChatDigest(run);
-
-        if (request === this.request) {
-          this.answer = answer;
-        }
-      } finally {
-        if (request === this.request) {
-          this.loading = false;
-        }
-      }
-    },
-
     retry() {
-      if (this.run) {
-        this.load(this.run);
-      }
+      this.$emit('retry');
     },
 
     clusterName(id) {
@@ -103,7 +65,9 @@ export default {
   <div class="liz-digest" data-testid="sr-liz-digest">
     <div class="digest-head">
       <h3>{{ t('sr.liz.digest.title') }}</h3>
-      <span class="run">{{ run }}</span>
+      <span v-if="digest && digest.generatedAt" class="generated">
+        {{ t('sr.liz.digest.generated', { when: time(digest.generatedAt) }, true) }}
+      </span>
       <i v-if="loading" class="icon icon-spinner icon-spin" />
     </div>
 
@@ -111,14 +75,8 @@ export default {
       {{ t('sr.liz.digest.loading') }}
     </div>
 
-    <Banner v-else-if="answer && answer.state === 'not_found'" color="info" data-testid="sr-liz-digest-not-ready">
-      {{ t('sr.liz.digest.notReady') }}
-    </Banner>
-    <Banner v-else-if="answer && answer.state === 'not_ready'" color="info" data-testid="sr-liz-digest-not-ready">
-      {{ t('sr.liz.digest.notReady') }}
-    </Banner>
-    <Banner v-else-if="answer && answer.state === 'error'" color="error" data-testid="sr-liz-digest-error">
-      {{ t('sr.liz.digest.failed', { error: answer.error }, true) }}
+    <Banner v-else-if="error" color="error" data-testid="sr-liz-digest-error">
+      {{ t('sr.liz.digest.failed', { error }, true) }}
       <button type="button" class="btn btn-sm role-secondary retry" @click="retry">
         {{ t('sr.liz.digest.retry') }}
       </button>
@@ -182,10 +140,6 @@ export default {
           </tr>
         </tbody>
       </table>
-
-      <div v-if="digest.failedChecks && digest.failedChecks.length" class="digest-failed text-muted">
-        {{ t('sr.liz.digest.failedChecks', { count: digest.failedChecks.length }, true) }}
-      </div>
     </template>
   </div>
 </template>
@@ -208,7 +162,7 @@ export default {
       font-size: 14px;
     }
 
-    .run {
+    .generated {
       font-family: monospace;
       font-size: 12px;
       color: var(--muted);
