@@ -6,7 +6,7 @@
 
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
 import { normalizeOllamaEndpoint } from './health-settings';
-import { KUBECTL_GET_TOOL } from './kubectl-tool';
+import { executeKubectlToolCall, KUBECTL_GET_TOOL, KubectlToolCall } from './kubectl-tool';
 
 // The §5.2 history caps. The prompt trims the conversation to these limits and
 // reports the cut in meta.truncated.
@@ -19,17 +19,38 @@ const TOKEN_RUNES = 4;
 const NUM_CTX_TOKENS = 16384;
 const LLM_TIMEOUT_MS = 5 * 60 * 1000;
 const OLLAMA_PROBE_TIMEOUT_MS = 5 * 1000;
+// Bounds on the tool loop so a model that keeps reading cannot run it forever.
+const MAX_TOOL_ROUNDS = 6;
+const MAX_TOOL_CALLS = 12;
 
 // §6.3 system prompt. The answer language is English for every question
 // (decided 2026-12-14); the refusal sentence is quoted in the same language the
 // model is told to answer in.
 const SYSTEM_PROMPT =
-  'Answer using only the facts in the digest. ' +
-  'When the digest gives no basis, say "I cannot determine from the detected errors". ' +
+  'Answer using facts from the digest and from kubectl_get tool results. ' +
+  'Use kubectl_get to read live cluster resources when the digest does not answer the question, ' +
+  'for example to count pods. Pass the cluster id from the digest clusters list (the id field, not the display name). ' +
+  'Only read clusters listed in the digest. ' +
+  'When neither gives a basis, say "I cannot determine from the detected errors". ' +
   'Cite errors with their E<id>. Answer in English.';
 
 export type ChatHistoryTurn = { role: 'user' | 'assistant'; content: string };
-export type OllamaChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+
+export type OllamaToolCall = {
+  id?: string;
+  type?: string;
+  function?: {
+    name?: string;
+    arguments?: string;
+  };
+};
+
+export type OllamaChatMessage = {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  tool_calls?: OllamaToolCall[];
+  tool_call_id?: string;
+};
 
 export type OllamaChatRequest = {
   model: string;
@@ -37,11 +58,11 @@ export type OllamaChatRequest = {
   stream: boolean;
   temperature: number;
   options: { num_ctx: number };
-  /** Tool definitions; CHAT_TOOLS carries kubectl_get for when the tool loop lands */
+  /** Tool definitions; CHAT_TOOLS carries kubectl_get */
   tools?: any[];
 };
 
-/** The tools the future LLM tool loop attaches to OllamaChatRequest.tools */
+/** The tools the Liz chat attaches to OllamaChatRequest.tools */
 export const CHAT_TOOLS = [KUBECTL_GET_TOOL];
 
 // A conversation message as the Liz page keeps it. While an answer streams, the
@@ -142,6 +163,8 @@ export function trimHistory(turns: ChatHistoryTurn[]): { history: ChatHistoryTur
 
 export type ChatDigestCluster = {
   id: string;
+  /** Display name shown to the user; answers refer to clusters by name, tools take the id */
+  name?: string;
   k8sVersion: string;
   nodeCount: number;
 };
@@ -366,7 +389,8 @@ export function prepareAnswer(
     messages: buildMessages(question, history, digest, selection),
     stream: true,
     temperature: 0,
-    options: { num_ctx: NUM_CTX_TOKENS }
+    options: { num_ctx: NUM_CTX_TOKENS },
+    tools: CHAT_TOOLS
   };
   const meta: ChatAnswerMeta = {
     cited: selection.errors.map((e) => e.id),
@@ -428,16 +452,80 @@ export async function fetchOllamaModels(endpointSetting?: string): Promise<strin
   }
 }
 
-// streamChatAnswer streams one Ollama /v1/chat/completions response through the
-// browser fetch and relays each content delta to onDelta. It returns the
-// finish_reason (or stop when the endpoint closes without one) and throws a
-// ChatError with the §5.3 code on failure or timeout.
+type StreamedToolCall = {
+  id: string;
+  type: string;
+  function: {
+    name: string;
+    arguments: string;
+  };
+};
+
+function addToolCallDelta(calls: Map<number, StreamedToolCall>, raw: any, fallbackIndex: number): void {
+  if (!raw || typeof raw !== 'object') {
+    return;
+  }
+  const rawIndex = raw.index;
+  const index =
+    typeof rawIndex === 'number' && Number.isFinite(rawIndex) && rawIndex >= 0 ? Math.floor(rawIndex) : fallbackIndex;
+  let call = calls.get(index);
+
+  if (!call) {
+    call = { id: '', type: 'function', function: { name: '', arguments: '' } };
+    calls.set(index, call);
+  }
+  if (typeof raw.id === 'string' && raw.id) {
+    call.id = raw.id;
+  }
+  if (typeof raw.type === 'string' && raw.type) {
+    call.type = raw.type;
+  }
+  const fn = raw.function;
+
+  if (fn && typeof fn === 'object') {
+    if (typeof fn.name === 'string' && fn.name) {
+      call.function.name += fn.name;
+    }
+    if (typeof fn.arguments === 'string') {
+      call.function.arguments += fn.arguments;
+    } else if (fn.arguments !== undefined && fn.arguments !== null) {
+      call.function.arguments += JSON.stringify(fn.arguments);
+    }
+  }
+}
+
+function collectToolCallList(calls: Map<number, StreamedToolCall>, list: any[]): void {
+  list.forEach((raw: any, position: number) => addToolCallDelta(calls, raw, position));
+}
+
+function streamedToolCalls(calls: Map<number, StreamedToolCall>): StreamedToolCall[] {
+  const out: StreamedToolCall[] = [];
+
+  for (const index of [...calls.keys()].sort((a, b) => a - b)) {
+    const call = calls.get(index);
+
+    if (call) {
+      out.push(call);
+    }
+  }
+
+  return out;
+}
+
+// streamChatAnswer streams Ollama /v1/chat/completions responses through the
+// browser fetch and relays each content delta to onDelta. It runs a tool loop:
+// when the model returns tool_calls, each kubectl_get call is executed (only
+// against allowedClusterIds), the results are appended as tool messages, and
+// the completion is requested again until a final answer streams. It returns
+// the finish_reason of the final response (or stop when the endpoint closes
+// without one) and throws a ChatError with the §5.3 code on failure or timeout.
 export async function streamChatAnswer(
   endpointSetting: string | undefined,
   request: OllamaChatRequest,
   controller: AbortController,
   // eslint-disable-next-line no-unused-vars
-  onDelta: (text: string) => void
+  onDelta: (text: string) => void,
+  allowedClusterIds?: string[]
 ): Promise<string> {
   const url = `${normalizeOllamaEndpoint(endpointSetting)}/v1/chat/completions`;
   let timedOut = false;
@@ -446,126 +534,204 @@ export async function streamChatAnswer(
     controller.abort();
   }, LLM_TIMEOUT_MS);
 
+  const abortError = (): ChatError => {
+    if (timedOut) {
+      return new ChatError('llm_timeout', `the completion timed out after ${LLM_TIMEOUT_MS}ms`);
+    }
+
+    return new ChatError('cancelled', 'reset');
+  };
+
   try {
-    let response: Response;
+    const messages = request.messages.slice();
+    let toolRound = 0;
+    let toolCallCount = 0;
 
-    try {
-      response = await fetch(url, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify(request),
-        signal: controller.signal
-      });
-    } catch (err: any) {
-      if (controller.signal.aborted) {
-        if (timedOut) {
-          throw new ChatError('llm_timeout', `the completion timed out after ${LLM_TIMEOUT_MS}ms`);
-        }
-        throw new ChatError('cancelled', 'reset');
-      }
-      throw new ChatError(
-        'llm_unreachable',
-        `the LLM endpoint ${url} is not reachable: ${err?.message || String(err)}`
-      );
-    }
-
-    if (!response.ok) {
-      if (response.body) {
-        response.body.cancel().catch(() => {});
-      }
-      throw new ChatError('internal', `the LLM endpoint answered ${response.status}`);
-    }
-    if (!response.body) {
-      throw new ChatError('internal', 'the LLM answer has no stream body');
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-    let finish = '';
-    let done = false;
-
-    const processLine = (rawLine: string) => {
-      const line = rawLine.replace(/\r$/, '');
-
-      if (!line.startsWith('data:')) {
-        return;
-      }
-      const data = line.slice(5).trim();
-
-      if (!data) {
-        return;
-      }
-      if (data === '[DONE]') {
-        done = true;
-        return;
-      }
-      let chunk: any;
+    while (true) {
+      const body: OllamaChatRequest = { ...request, messages };
+      let response: Response;
 
       try {
-        chunk = JSON.parse(data);
+        response = await fetch(url, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+          body: JSON.stringify(body),
+          signal: controller.signal
+        });
       } catch (err: any) {
-        throw new ChatError('internal', `the LLM stream carries unreadable JSON: ${err?.message || String(err)}`);
-      }
-      if (typeof chunk?.error === 'string' && chunk.error) {
-        throw new ChatError('internal', `the LLM endpoint: ${chunk.error}`);
-      }
-      const choices = Array.isArray(chunk?.choices) ? chunk.choices : [];
-
-      for (const choice of choices) {
-        const delta = choice?.delta?.content;
-
-        if (typeof delta === 'string' && delta) {
-          onDelta(delta);
+        if (controller.signal.aborted) {
+          throw abortError();
         }
-        if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
-          finish = choice.finish_reason;
-        }
+        throw new ChatError(
+          'llm_unreachable',
+          `the LLM endpoint ${url} is not reachable: ${err?.message || String(err)}`
+        );
       }
-    };
 
-    try {
-      while (!done) {
-        const { done: streamDone, value } = await reader.read();
-
-        if (streamDone) {
-          break;
+      if (!response.ok) {
+        if (response.body) {
+          response.body.cancel().catch(() => {});
         }
-        buffer += decoder.decode(value, { stream: true });
-        let index;
+        throw new ChatError('internal', `the LLM endpoint answered ${response.status}`);
+      }
+      if (!response.body) {
+        throw new ChatError('internal', 'the LLM answer has no stream body');
+      }
 
-        while ((index = buffer.indexOf('\n')) !== -1) {
-          const line = buffer.slice(0, index);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let finish = '';
+      let done = false;
+      let content = '';
+      const calls = new Map<number, StreamedToolCall>();
 
-          buffer = buffer.slice(index + 1);
-          processLine(line);
-          if (done) {
-            break;
+      const processLine = (rawLine: string) => {
+        const line = rawLine.replace(/\r$/, '');
+
+        if (!line.startsWith('data:')) {
+          return;
+        }
+        const data = line.slice(5).trim();
+
+        if (!data) {
+          return;
+        }
+        if (data === '[DONE]') {
+          done = true;
+          return;
+        }
+        let chunk: any;
+
+        try {
+          chunk = JSON.parse(data);
+        } catch (err: any) {
+          throw new ChatError('internal', `the LLM stream carries unreadable JSON: ${err?.message || String(err)}`);
+        }
+        if (typeof chunk?.error === 'string' && chunk.error) {
+          throw new ChatError('internal', `the LLM endpoint: ${chunk.error}`);
+        }
+        const choices = Array.isArray(chunk?.choices) ? chunk.choices : [];
+
+        for (const choice of choices) {
+          const delta = choice?.delta;
+
+          if (delta) {
+            const text = delta.content;
+
+            if (typeof text === 'string' && text) {
+              content += text;
+              onDelta(text);
+            }
+            if (Array.isArray(delta.tool_calls)) {
+              collectToolCallList(calls, delta.tool_calls);
+            }
+          } else if (choice?.message) {
+            // Non-streaming responses carry the message instead of deltas.
+            const message = choice.message;
+
+            if (typeof message.content === 'string' && message.content) {
+              content += message.content;
+              onDelta(message.content);
+            }
+            if (Array.isArray(message.tool_calls)) {
+              collectToolCallList(calls, message.tool_calls);
+            }
+          }
+          if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
+            finish = choice.finish_reason;
           }
         }
-      }
-      buffer += decoder.decode();
-      if (!done && buffer) {
-        processLine(buffer.split('\n')[0]);
-      }
-      if (done) {
-        reader.cancel().catch(() => {});
-      }
-    } catch (err: any) {
-      if (err instanceof ChatError) {
-        throw err;
-      }
-      if (controller.signal.aborted) {
-        if (timedOut) {
-          throw new ChatError('llm_timeout', `the completion timed out after ${LLM_TIMEOUT_MS}ms`);
-        }
-        throw new ChatError('cancelled', 'reset');
-      }
-      throw new ChatError('internal', `the LLM stream broke: ${err?.message || String(err)}`);
-    }
+      };
 
-    return finish || 'stop';
+      try {
+        while (!done) {
+          const { done: streamDone, value } = await reader.read();
+
+          if (streamDone) {
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          let index;
+
+          while ((index = buffer.indexOf('\n')) !== -1) {
+            const line = buffer.slice(0, index);
+
+            buffer = buffer.slice(index + 1);
+            processLine(line);
+            if (done) {
+              break;
+            }
+          }
+        }
+        buffer += decoder.decode();
+        if (!done && buffer) {
+          processLine(buffer.split('\n')[0]);
+        }
+        if (done) {
+          reader.cancel().catch(() => {});
+        }
+      } catch (err: any) {
+        if (err instanceof ChatError) {
+          throw err;
+        }
+        if (controller.signal.aborted) {
+          throw abortError();
+        }
+        throw new ChatError('internal', `the LLM stream broke: ${err?.message || String(err)}`);
+      }
+
+      const toolCalls = streamedToolCalls(calls);
+
+      if (!toolCalls.length) {
+        return finish || 'stop';
+      }
+
+      if (toolRound >= MAX_TOOL_ROUNDS) {
+        throw new ChatError('internal', `the model requested tools more than ${MAX_TOOL_ROUNDS} times`);
+      }
+      if (toolCallCount + toolCalls.length > MAX_TOOL_CALLS) {
+        throw new ChatError('internal', `the model requested more than ${MAX_TOOL_CALLS} tool calls`);
+      }
+      toolRound++;
+      toolCallCount += toolCalls.length;
+
+      const normalizedToolCalls = toolCalls.map((call, index) => ({
+        id: call.id || `call_${toolRound}_${index}`,
+        type: call.type || 'function',
+        function: {
+          name: call.function.name,
+          arguments: call.function.arguments
+        }
+      }));
+
+      messages.push({
+        role: 'assistant',
+        content,
+        tool_calls: normalizedToolCalls
+      });
+
+      const toolCallInputs: KubectlToolCall[] = normalizedToolCalls.map((call) => ({
+        name: call.function.name,
+        arguments: call.function.arguments
+      }));
+      const results = await Promise.all(
+        toolCallInputs.map((toolCall) => executeKubectlToolCall(toolCall, allowedClusterIds, controller.signal))
+      );
+
+      if (controller.signal.aborted) {
+        throw abortError();
+      }
+
+      normalizedToolCalls.forEach((call, index) => {
+        messages.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: results[index]
+        });
+      });
+    }
   } finally {
     clearTimeout(timer);
   }

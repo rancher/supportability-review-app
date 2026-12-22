@@ -12,6 +12,8 @@ import { ACCEPT_JSON, KubectlError, KubectlGetArgs, requestKubectlResource } fro
 
 export type KubectlDigestClusterInput = {
   id: string;
+  /** Display name shown to the user; tools still receive the id */
+  name?: string;
   /** Fallback Kubernetes version from the management cluster when nodes cannot be read */
   k8sVersion?: string;
 };
@@ -881,14 +883,18 @@ async function collectCluster(
     }
   });
 
-  return {
-    cluster: {
-      id: cut(clusterId),
-      k8sVersion: cut(version),
-      nodeCount
-    },
-    observations
+  const cluster: ChatDigestCluster = {
+    id: cut(clusterId),
+    k8sVersion: cut(version),
+    nodeCount
   };
+  const name = str(input.name).trim();
+
+  if (name) {
+    cluster.name = cut(name);
+  }
+
+  return { cluster, observations };
 }
 
 // --- Aggregation, sorting and caps ----------------------------------------
