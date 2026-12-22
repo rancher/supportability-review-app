@@ -1,9 +1,10 @@
-// kubectl_get: a read-only kubectl-style GET through Rancher's cluster proxy.
-// It is the data source of the live digest and the executable behind the
-// future LLM tool of the same name. Resource resolution comes from the
-// cluster's discovery cache, secrets are denied, and the output is shaped for
-// the model (YAML or a table, with the noisy fields removed and env values
-// masked).
+// kubectl_get, kubectl_logs and kubectl_api_resources: read-only kubectl-style
+// reads through Rancher's cluster proxy. kubectl_get is the data source of the
+// live digest and an LLM tool; kubectl_logs reads pod logs; kubectl_api_resources
+// lists the cluster's core resources and CRDs from discovery. Resource
+// resolution comes from the cluster's discovery cache, secrets are denied, and
+// kubectl_get's output is shaped for the model (YAML or a table, with the noisy
+// fields removed and env values masked).
 //
 // The browser session cookie is what lets the Rancher proxy call the cluster
 // API: the same path the Extension uses for the Engine settings ConfigMap.
@@ -28,6 +29,23 @@ export type KubectlGetArgs = {
   grep?: string;
 };
 
+export type KubectlLogsArgs = {
+  namespace: string;
+  pod: string;
+  container?: string;
+  /** Default 200, capped at 500 */
+  tailLines?: number;
+  /** Only return logs newer than this many seconds */
+  sinceSeconds?: number;
+  /** Regular expression applied to the formatted lines */
+  grep?: string;
+};
+
+export type KubectlApiResourcesArgs = {
+  /** Regular expression applied to the formatted lines */
+  grep?: string;
+};
+
 export type ResourceDescriptor = {
   /** Empty for the core group */
   group?: string;
@@ -42,6 +60,7 @@ export type ResourceDescriptor = {
 
 export const ACCEPT_JSON = 'application/json';
 export const ACCEPT_TABLE = 'application/json;as=Table;v=v1;g=meta.k8s.io, application/json';
+const ACCEPT_LOG = 'text/plain, */*';
 
 // Secrets are never returned to the model. ConfigMaps can be added here if a
 // deployment needs them blocked too.
@@ -49,6 +68,8 @@ const DENY = new Set(['secrets']);
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
+const DEFAULT_LOG_TAIL_LINES = 200;
+const MAX_LOG_TAIL_LINES = 500;
 const MAX_OUTPUT_CHARS = 20_000;
 const GREP_TIMEOUT_MS = 1000;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -356,6 +377,25 @@ function normalizeLimit(limit?: number): number {
   return Math.max(1, Math.min(Math.floor(value), MAX_LIMIT));
 }
 
+function normalizeTailLines(tailLines?: number): number {
+  const value = typeof tailLines === 'number' ? tailLines : DEFAULT_LOG_TAIL_LINES;
+
+  if (!Number.isFinite(value)) {
+    return DEFAULT_LOG_TAIL_LINES;
+  }
+
+  return Math.max(1, Math.min(Math.floor(value), MAX_LOG_TAIL_LINES));
+}
+
+function normalizeSinceSeconds(sinceSeconds?: number): number | undefined {
+  if (typeof sinceSeconds !== 'number' || !Number.isFinite(sinceSeconds)) {
+    return undefined;
+  }
+  const value = Math.floor(sinceSeconds);
+
+  return value >= 1 ? value : undefined;
+}
+
 function requestUrl(clusterId: string, resource: ResourceDescriptor, args: KubectlGetArgs): string {
   const path = resourceListPath(clusterId, resource, args.namespace);
   const name = args.name ? `/${encodeURIComponent(args.name)}` : '';
@@ -646,6 +686,24 @@ function tableFromItems(items: any[]): string {
   return lines.join('\n');
 }
 
+function formatTable(columns: string[], rows: string[][]): string {
+  const widths = columns.map((name: string, index: number) =>
+    Math.max(name.length, ...rows.map((row: string[]) => (row[index] ?? '').length))
+  );
+  const formatRow = (cells: string[]) =>
+    cells
+      .map((cell: string, index: number) => cell.padEnd(widths[index]))
+      .join('  ')
+      .trimEnd();
+  const lines = [formatRow(columns)];
+
+  for (const row of rows) {
+    lines.push(formatRow(row));
+  }
+
+  return lines.join('\n');
+}
+
 // Turns an API Table response into the readable table kubectl-style output.
 export function tableToText(value: any): string {
   if (!value || typeof value !== 'object') {
@@ -666,30 +724,13 @@ export function tableToText(value: any): string {
 
       return columns.map((_: any, index: number) => cellText(cells[index]));
     });
-    const lines: string[] = [];
-    const widths = header.map((name: string, index: number) =>
-      Math.max(name.length, ...rows.map((row: string[]) => row[index].length))
-    );
+    const text = formatTable(header, rows);
 
-    lines.push(
-      header
-        .map((name: string, index: number) => name.padEnd(widths[index]))
-        .join('  ')
-        .trimEnd()
-    );
-    for (const row of rows) {
-      lines.push(
-        row
-          .map((cell: string, index: number) => cell.padEnd(widths[index]))
-          .join('  ')
-          .trimEnd()
-      );
-    }
     if (!rows.length) {
-      lines.push('No resources found.');
+      return `${text}\nNo resources found.`;
     }
 
-    return lines.join('\n');
+    return text;
   }
   if (Array.isArray(value.items)) {
     return tableFromItems(value.items);
@@ -737,6 +778,12 @@ function grepLines(text: string, pattern: string): Promise<string> {
   });
 }
 
+function toolErrorText(err: any): string {
+  const message = err instanceof KubectlError ? err.message : err?.message || String(err);
+
+  return `error: ${message}`;
+}
+
 // The kubectl_get entry point: it always returns text. Failures are
 // returned as `error: ...` so an LLM tool call can read the reason and try
 // another selector or resource instead of aborting the answer.
@@ -753,8 +800,151 @@ export async function kubectlGet(clusterId: string, args: KubectlGetArgs, signal
 
     return truncate(text);
   } catch (err: any) {
-    const message = err instanceof KubectlError ? err.message : err?.message || String(err);
+    return toolErrorText(err);
+  }
+}
 
-    return `error: ${message}`;
+// kubectl_logs reads the log stream of one pod through the cluster proxy.
+// tailLines defaults to 200 and is capped at 500 so a call cannot pull an
+// unbounded log, and failures keep the `error: ...` shape of kubectl_get.
+export async function kubectlLogs(clusterId: string, args: KubectlLogsArgs, signal?: AbortSignal): Promise<string> {
+  try {
+    const id = String(clusterId ?? '').trim();
+
+    if (!id) {
+      throw new KubectlError('invalid', 'clusterId is required');
+    }
+    const namespace = String(args.namespace ?? '').trim();
+
+    if (!namespace) {
+      throw new KubectlError('invalid', 'namespace is required');
+    }
+    const pod = String(args.pod ?? '').trim();
+
+    if (!pod) {
+      throw new KubectlError('invalid', 'pod is required');
+    }
+    const container = typeof args.container === 'string' ? args.container.trim() : '';
+    const query = new URLSearchParams();
+
+    query.set('tailLines', String(normalizeTailLines(args.tailLines)));
+    if (container) {
+      query.set('container', container);
+    }
+    const sinceSeconds = normalizeSinceSeconds(args.sinceSeconds);
+
+    if (sinceSeconds !== undefined) {
+      query.set('sinceSeconds', String(sinceSeconds));
+    }
+    const url =
+      `/k8s/clusters/${encodeURIComponent(id)}/api/v1/namespaces/${encodeURIComponent(namespace)}` +
+      `/pods/${encodeURIComponent(pod)}/log?${query.toString()}`;
+    const response = await fetchWithTimeout(
+      url,
+      { headers: { Accept: ACCEPT_LOG }, credentials: 'same-origin' },
+      REQUEST_TIMEOUT_MS,
+      signal
+    );
+
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+
+      throw new KubectlError('http', `${response.status} ${body}`);
+    }
+    let text: string;
+
+    try {
+      text = await response.text();
+    } catch (err: any) {
+      throw new KubectlError('request', err?.message || String(err));
+    }
+    if (args.grep) {
+      text = await grepLines(text, args.grep);
+    }
+
+    return truncate(text);
+  } catch (err: any) {
+    return toolErrorText(err);
+  }
+}
+
+function resourceRef(resource: ResourceDescriptor): string {
+  return resource.group ? `${resource.group}/${resource.version}/${resource.plural}` : resource.plural;
+}
+
+// Loads core resources and the preferred version of every API group. A group
+// whose discovery API fails is skipped, the same way resolveResource does.
+async function loadPreferredResources(clusterId: string, signal?: AbortSignal): Promise<ResourceDescriptor[]> {
+  const [core, groups] = await Promise.all([loadCoreResources(clusterId, signal), loadGroupList(clusterId, signal)]);
+  const settled = await Promise.allSettled(
+    groups.map((group) => {
+      const version = preferredVersionOf(group);
+
+      return version ? loadGroupResources(clusterId, group.name, version, signal) : Promise.resolve([]);
+    })
+  );
+
+  if (signal?.aborted) {
+    throw new KubectlError('request', 'request was cancelled');
+  }
+  const resources = core.slice();
+
+  for (const result of settled) {
+    if (result.status === 'fulfilled') {
+      resources.push(...result.value);
+    }
+  }
+
+  return resources;
+}
+
+function apiResourceTable(resources: ResourceDescriptor[]): string {
+  const entries = resources.map((resource) => ({ resource, ref: resourceRef(resource) }));
+
+  entries.sort((a, b) => {
+    const pluralA = a.resource.plural.toLowerCase();
+    const pluralB = b.resource.plural.toLowerCase();
+
+    if (pluralA !== pluralB) {
+      return pluralA < pluralB ? -1 : 1;
+    }
+
+    return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0;
+  });
+  const columns = ['RESOURCE', 'SHORTNAMES', 'NAMESPACED', 'KIND'];
+  const rows = entries.map(({ resource, ref }) => [
+    ref,
+    resource.shortNames.join(', '),
+    resource.namespaced ? 'true' : 'false',
+    resource.kind || ''
+  ]);
+
+  return formatTable(columns, rows);
+}
+
+// kubectl_api_resources lists the cluster's API resources (core resources and
+// CRDs) so the model can find a resource name to pass to kubectl_get. The
+// RESOURCE column is a reference kubectl_get accepts directly.
+export async function kubectlApiResources(
+  clusterId: string,
+  args: KubectlApiResourcesArgs,
+  signal?: AbortSignal
+): Promise<string> {
+  try {
+    const id = String(clusterId ?? '').trim();
+
+    if (!id) {
+      throw new KubectlError('invalid', 'clusterId is required');
+    }
+    const resources = await loadPreferredResources(id, signal);
+    let text = apiResourceTable(resources);
+
+    if (args.grep) {
+      text = await grepLines(text, args.grep);
+    }
+
+    return truncate(text);
+  } catch (err: any) {
+    return toolErrorText(err);
   }
 }

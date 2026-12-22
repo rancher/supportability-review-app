@@ -6,7 +6,13 @@
 
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
 import { normalizeOllamaEndpoint } from './health-settings';
-import { executeKubectlToolCall, KUBECTL_GET_TOOL, KubectlToolCall } from './kubectl-tool';
+import {
+  executeKubectlToolCall,
+  KUBECTL_API_RESOURCES_TOOL,
+  KUBECTL_GET_TOOL,
+  KUBECTL_LOGS_TOOL,
+  KubectlToolCall
+} from './kubectl-tool';
 
 // The §5.2 history caps. The prompt trims the conversation to these limits and
 // reports the cut in meta.truncated.
@@ -27,9 +33,12 @@ const MAX_TOOL_CALLS = 12;
 // (decided 2026-12-14); the refusal sentence is quoted in the same language the
 // model is told to answer in.
 const SYSTEM_PROMPT =
-  'Answer using facts from the digest and from kubectl_get tool results. ' +
+  'Answer using facts from the digest and from kubectl_get, kubectl_logs and kubectl_api_resources tool results. ' +
   'Use kubectl_get to read live cluster resources when the digest does not answer the question, ' +
   'for example to count pods. Pass the cluster id from the digest clusters list (the id field, not the display name). ' +
+  'Use kubectl_logs to read logs of a pod when diagnosing a failing workload; specify namespace and pod, ' +
+  'and optionally container, tailLines, sinceSeconds and grep. ' +
+  'Use kubectl_api_resources to list the cluster API resources and CRD names when you do not know the resource name to pass to kubectl_get. ' +
   'Only read clusters listed in the digest. ' +
   'When neither gives a basis, say "I cannot determine from the detected errors". ' +
   'Cite errors with their E<id>. Answer in English.';
@@ -58,12 +67,12 @@ export type OllamaChatRequest = {
   stream: boolean;
   temperature: number;
   options: { num_ctx: number };
-  /** Tool definitions; CHAT_TOOLS carries kubectl_get */
+  /** Tool definitions; CHAT_TOOLS carries kubectl_get, kubectl_logs and kubectl_api_resources */
   tools?: any[];
 };
 
 /** The tools the Liz chat attaches to OllamaChatRequest.tools */
-export const CHAT_TOOLS = [KUBECTL_GET_TOOL];
+export const CHAT_TOOLS = [KUBECTL_GET_TOOL, KUBECTL_LOGS_TOOL, KUBECTL_API_RESOURCES_TOOL];
 
 // A conversation message as the Liz page keeps it. While an answer streams, the
 // assistant message carries its state: the last stage, the meta once it has
@@ -514,9 +523,10 @@ function streamedToolCalls(calls: Map<number, StreamedToolCall>): StreamedToolCa
 
 // streamChatAnswer streams Ollama /v1/chat/completions responses through the
 // browser fetch and relays each content delta to onDelta. It runs a tool loop:
-// when the model returns tool_calls, each kubectl_get call is executed (only
-// against allowedClusterIds), the results are appended as tool messages, and
-// the completion is requested again until a final answer streams. It returns
+// when the model returns tool_calls, each kubectl_get, kubectl_logs or
+// kubectl_api_resources call is executed (only against allowedClusterIds), the
+// results are appended as tool messages, and the completion is requested again
+// until a final answer streams. It returns
 // the finish_reason of the final response (or stop when the endpoint closes
 // without one) and throws a ChatError with the §5.3 code on failure or timeout.
 export async function streamChatAnswer(
