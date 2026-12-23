@@ -1,5 +1,5 @@
 // The LLM-facing kubectl tools: kubectl_get, kubectl_logs and
-// kubectl_api_resources. The Liz chat attaches them to each Ollama request and
+// kubectl_api_resources. The Liz chat attaches them to each chat request and
 // runs its tool loop in chat.ts, executing each call with
 // executeKubectlToolCall, passing the clusters the digest covers so the model
 // cannot read outside the conversation's context.
@@ -43,7 +43,7 @@ export const KUBECTL_GET_TOOL = {
         },
         labelSelector: {
           type: 'string',
-          description: 'Kubernetes label selector, for example app=ollama.'
+          description: 'Kubernetes label selector, for example app=nginx.'
         },
         fieldSelector: {
           type: 'string',
@@ -151,9 +151,9 @@ export const KUBECTL_API_RESOURCES_TOOL = {
 export type KubectlToolCall = {
   /** Flattened tool call ({ name, arguments }) */
   name?: string;
-  /** OpenAI/Ollama tool call arguments arrive as a JSON string, but accept parsed objects too */
+  /** OpenAI-compatible tool call arguments arrive as a JSON string, but accept parsed objects too */
   arguments?: string | Record<string, any>;
-  /** OpenAI/Ollama chat-completion tool call ({ function: { name, arguments } }) */
+  /** OpenAI-compatible chat-completion tool call ({ function: { name, arguments } }) */
   function?: {
     name?: string;
     arguments?: string | Record<string, any>;

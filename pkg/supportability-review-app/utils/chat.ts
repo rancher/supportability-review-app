@@ -1,11 +1,9 @@
-// The digest selection and Ollama transport of the Liz chat: the Extension
-// builds the digest from live kubectl reads (utils/kubectl-digest.ts), selects
-// the evidence for a question from it, and calls Ollama from the browser through
-// the Rancher service proxy, using the browser session cookie. chat-backend is
-// only asked for healthz here.
+// The digest selection and model transport of the Liz chat: the Extension reads
+// the digest live with kubectl, selects the evidence for a question from it, and
+// asks Vertex AI through the relay of the chat backend, which holds the Google
+// credentials. The browser reaches the relay through the Rancher service proxy.
 
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
-import { isVertexAIEndpoint, normalizeOllamaEndpoint } from './health-settings';
 import {
   executeKubectlToolCall,
   KUBECTL_API_RESOURCES_TOOL,
@@ -22,14 +20,12 @@ export const HISTORY_MAX_BYTES = 16 * 1024;
 // §6.2 prompt budget and §6.5 request options.
 const PROMPT_BUDGET_TOKENS = 8 * 1024;
 const TOKEN_RUNES = 4;
-const NUM_CTX_TOKENS = 16384;
 const LLM_TIMEOUT_MS = 5 * 60 * 1000;
-const OLLAMA_PROBE_TIMEOUT_MS = 5 * 1000;
+const PROBE_TIMEOUT_MS = 5 * 1000;
 // Bounds on the tool loop so a model that keeps reading cannot run it forever.
 // At the limit the model is told to answer with what it has read. Gemini looks
 // at many resources at once for a broad question and has room for the results.
-const OLLAMA_TOOL_LIMITS = { rounds: 6, calls: 12 };
-const VERTEX_AI_TOOL_LIMITS = { rounds: 10, calls: 40 };
+const TOOL_LIMITS = { rounds: 10, calls: 40 };
 const TOOL_LIMIT_RESULT = 'Not executed: the tool call limit of this answer is reached.';
 const TOOL_LIMIT_PROMPT =
   'The tool call limit of this answer is reached and no more tools are available. ' +
@@ -53,7 +49,7 @@ const SYSTEM_PROMPT =
 
 export type ChatHistoryTurn = { role: 'user' | 'assistant'; content: string };
 
-export type OllamaToolCall = {
+export type LlmToolCall = {
   id?: string;
   type?: string;
   function?: {
@@ -64,24 +60,23 @@ export type OllamaToolCall = {
   extra_content?: unknown;
 };
 
-export type OllamaChatMessage = {
+export type LlmChatMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
-  tool_calls?: OllamaToolCall[];
+  tool_calls?: LlmToolCall[];
   tool_call_id?: string;
 };
 
-export type OllamaChatRequest = {
+export type LlmChatRequest = {
   model: string;
-  messages: OllamaChatMessage[];
+  messages: LlmChatMessage[];
   stream: boolean;
   temperature: number;
-  options: { num_ctx: number };
   /** Tool definitions; CHAT_TOOLS carries kubectl_get, kubectl_logs and kubectl_api_resources */
   tools?: any[];
 };
 
-/** The tools the Liz chat attaches to OllamaChatRequest.tools */
+/** The tools the Liz chat attaches to LlmChatRequest.tools */
 export const CHAT_TOOLS = [KUBECTL_GET_TOOL, KUBECTL_LOGS_TOOL, KUBECTL_API_RESOURCES_TOOL];
 
 // A conversation message as the Liz page keeps it. While an answer streams, the
@@ -104,7 +99,7 @@ export type ChatMessage = {
 // browser's own copy — it survives page changes inside the SPA and goes away
 // with a reload or logout, which is the privacy line: nothing is written to
 // storage, nothing leaves the browser except the question/history/digest sent
-// to the configured endpoint (which is Google's when Vertex AI is chosen).
+// to Google Vertex AI through the relay of the chat backend.
 export const conversation: ChatMessage[] = [];
 
 // The abort controllers of the answers currently streaming; Reset aborts them.
@@ -376,8 +371,8 @@ function buildMessages(
   history: ChatHistoryTurn[],
   digest: ChatDigest,
   selection: PromptSelection
-): OllamaChatMessage[] {
-  const messages: OllamaChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }];
+): LlmChatMessage[] {
+  const messages: LlmChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }];
 
   for (const turn of history) {
     messages.push({ role: turn.role, content: turn.content });
@@ -403,14 +398,13 @@ export function prepareAnswer(
   truncated: boolean,
   model: string,
   clusters?: string[]
-): { request: OllamaChatRequest; meta: ChatAnswerMeta } {
+): { request: LlmChatRequest; meta: ChatAnswerMeta } {
   const selection = selectForPrompt(digest, clusters || [], question);
-  const request: OllamaChatRequest = {
+  const request: LlmChatRequest = {
     model,
     messages: buildMessages(question, history, digest, selection),
     stream: true,
     temperature: 0,
-    options: { num_ctx: NUM_CTX_TOKENS },
     tools: CHAT_TOOLS
   };
   const meta: ChatAnswerMeta = {
@@ -425,9 +419,8 @@ export function prepareAnswer(
   return { request, meta };
 }
 
-// healthz always answers 200; the UI decides from the body (§5.1). The Ollama
-// probe is separate and browser-side: it needs the session cookie only the
-// browser has for the Rancher service proxy path of Ollama.
+// healthz always answers 200; the UI decides from the body (§5.1). It is about the
+// bundle store; fetchModels tells whether the Vertex AI relay is up.
 export type ChatHealth = {
   ok: boolean;
   store: string;
@@ -438,15 +431,12 @@ export async function fetchChatHealth(): Promise<ChatHealth> {
   return getJson(`${CHAT_BACKEND_URL}healthz`);
 }
 
-// fetchOllamaModels probes GET /v1/models of the configured endpoint from the
-// browser. null means the endpoint is unreachable (or timed out); a model list
-// means it is reachable. Same-origin proxy paths send the Rancher session
-// cookie; an external endpoint gets no cookie because credentials is
-// same-origin.
-export async function fetchOllamaModels(endpointSetting?: string): Promise<string[] | null> {
-  const url = `${normalizeOllamaEndpoint(endpointSetting)}/v1/models`;
+// fetchModels asks the relay for the model the chart pinned. null means the relay
+// is off, unreachable or timed out.
+export async function fetchModels(): Promise<string[] | null> {
+  const url = `${CHAT_BACKEND_URL}models`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), OLLAMA_PROBE_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
 
   try {
     const response = await fetch(url, {
@@ -552,8 +542,8 @@ function streamedToolCalls(calls: StreamedToolCalls): StreamedToolCall[] {
   return [...calls].sort((a, b) => a.index - b.index).map((c) => c.call);
 }
 
-// streamChatAnswer streams Ollama /v1/chat/completions responses through the
-// browser fetch and relays each content delta to onDelta. It runs a tool loop:
+// streamChatAnswer streams the chat/completions responses of the relay through
+// the browser fetch and relays each content delta to onDelta. It runs a tool loop:
 // when the model returns tool_calls, each kubectl_get, kubectl_logs or
 // kubectl_api_resources call is executed (only against allowedClusterIds), the
 // results are appended as tool messages, and the completion is requested again
@@ -561,14 +551,13 @@ function streamedToolCalls(calls: StreamedToolCalls): StreamedToolCall[] {
 // the finish_reason of the final response (or stop when the endpoint closes
 // without one) and throws a ChatError with the §5.3 code on failure or timeout.
 export async function streamChatAnswer(
-  endpointSetting: string | undefined,
-  request: OllamaChatRequest,
+  request: LlmChatRequest,
   controller: AbortController,
   // eslint-disable-next-line no-unused-vars
   onDelta: (text: string) => void,
   allowedClusterIds?: string[]
 ): Promise<string> {
-  const url = `${normalizeOllamaEndpoint(endpointSetting)}/v1/chat/completions`;
+  const url = `${CHAT_BACKEND_URL}chat/completions`;
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -588,10 +577,9 @@ export async function streamChatAnswer(
     let toolRound = 0;
     let toolCallCount = 0;
     let limitReached = false;
-    const limits = isVertexAIEndpoint(endpointSetting) ? VERTEX_AI_TOOL_LIMITS : OLLAMA_TOOL_LIMITS;
 
     while (true) {
-      const body: OllamaChatRequest = { ...request, messages };
+      const body: LlmChatRequest = { ...request, messages };
 
       if (limitReached) {
         // tool_choice 'none' is not enough: Gemini called tools regardless
@@ -743,14 +731,14 @@ export async function streamChatAnswer(
         }
         throw new ChatError(
           'internal',
-          `the model kept requesting tools after the limit of ${limits.rounds} rounds or ${limits.calls} calls`
+          `the model kept requesting tools after the limit of ${TOOL_LIMITS.rounds} rounds or ${TOOL_LIMITS.calls} calls`
         );
       }
-      const allowedCalls = Math.max(0, limits.calls - toolCallCount);
+      const allowedCalls = Math.max(0, TOOL_LIMITS.calls - toolCallCount);
 
       toolRound++;
       toolCallCount += toolCalls.length;
-      limitReached = toolRound >= limits.rounds || toolCallCount >= limits.calls;
+      limitReached = toolRound >= TOOL_LIMITS.rounds || toolCallCount >= TOOL_LIMITS.calls;
 
       const normalizedToolCalls = toolCalls.map((call, index) => ({
         id: call.id || `call_${toolRound}_${index}`,

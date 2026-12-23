@@ -6,9 +6,6 @@ const NAMESPACE = 'sr-operator-system';
 const NAME = 'sr-health-engine-settings';
 // Written by the operator only: what it does with the settings
 const STATUS_NAME = 'sr-health-engine-status';
-// Chart-owned deployment fact: the effective default Ollama endpoint. Charts
-// that predate the downstream Ollama support do not have it.
-const OLLAMA_CONFIG_NAME = 'sr-chat-ollama-config';
 const CONFIGMAPS_URL = `/k8s/clusters/local/api/v1/namespaces/${NAMESPACE}/configmaps`;
 
 // The values of the schedule key that the operator knows. Nothing written means Manual Only.
@@ -31,123 +28,6 @@ export const SCHEDULE_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thurs
 
 // The namespace sonobuoy runs in when nothing else is set.
 export const DEFAULT_SONOBUOY_NAMESPACE = 'sonobuoy';
-
-// The chat's two settings (§6.8 of the chat API design): an unset key means
-// the Ollama the operator's chart deploys and the model of its image. The
-// Extension calls Ollama from the browser through the Rancher service proxy;
-// the chart's sr-chat-ollama-config ConfigMap carries the default endpoint in
-// use (the downstream proxy path when Ollama is deployed downstream, or the
-// local proxy path in the fallback mode). DEFAULT_AI_OLLAMA_URL is the fallback
-// for charts that predate the ConfigMap; the chat UI compares a configured
-// endpoint against the resolved default to tell the user a non-default endpoint
-// is in use (§5.1, §7).
-export const DEFAULT_AI_OLLAMA_CLUSTER_ID = 'local';
-export const DEFAULT_AI_OLLAMA_NAMESPACE = 'sr-operator-system';
-export const DEFAULT_AI_OLLAMA_SERVICE = 'sr-chat-ollama';
-export const DEFAULT_AI_OLLAMA_PORT = 11434;
-export const DEFAULT_AI_MODEL = 'gemma-4-e4b-it';
-
-// The Rancher service-proxy endpoint of a Service is built from these parts:
-// /k8s/clusters/<clusterId>/api/v1/namespaces/<namespace>/services/http:<service>:<port>/proxy
-export type OllamaProxyEndpointParts = {
-  clusterId: string;
-  namespace: string;
-  service: string;
-  port: number;
-};
-
-export const DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS: OllamaProxyEndpointParts = {
-  clusterId: DEFAULT_AI_OLLAMA_CLUSTER_ID,
-  namespace: DEFAULT_AI_OLLAMA_NAMESPACE,
-  service: DEFAULT_AI_OLLAMA_SERVICE,
-  port: DEFAULT_AI_OLLAMA_PORT
-};
-
-// The proxy path of a Service as the Extension sends it, without /v1/ appended.
-export function buildOllamaProxyEndpoint(parts: OllamaProxyEndpointParts): string {
-  const clusterId = encodeURIComponent(String(parts.clusterId ?? '').trim());
-  const namespace = encodeURIComponent(String(parts.namespace ?? '').trim());
-  const service = encodeURIComponent(String(parts.service ?? '').trim());
-
-  return `/k8s/clusters/${clusterId}/api/v1/namespaces/${namespace}/services/http:${service}:${parts.port}/proxy`;
-}
-
-const OLLAMA_PROXY_ENDPOINT_PATTERN =
-  /^\/k8s\/clusters\/([^/]+)\/api\/v1\/namespaces\/([^/]+)\/services\/http:([^/:]+):(\d+)\/proxy$/;
-
-// Parses a Rancher service-proxy endpoint back into the fields the chat settings
-// panel edits; null when the endpoint is not that path (for example an external
-// URL configured before the fields existed).
-export function parseOllamaProxyEndpoint(value?: string): OllamaProxyEndpointParts | null {
-  const endpoint = String(value ?? '')
-    .trim()
-    .replace(/\/+$/, '');
-  const match = OLLAMA_PROXY_ENDPOINT_PATTERN.exec(endpoint);
-
-  if (!match) {
-    return null;
-  }
-
-  const port = Number(match[4]);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    return null;
-  }
-
-  return { clusterId: match[1], namespace: match[2], service: match[3], port };
-}
-
-const DNS_1123_LABEL = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
-const DNS_1035_LABEL = /^[a-z]([-a-z0-9]*[a-z0-9])?$/;
-
-// Whether the four fields make a Service proxy path a general user can use: a
-// cluster, a namespace DNS label, a Service DNS label and a port 1-65535.
-export function isValidOllamaProxyEndpointParts(parts: OllamaProxyEndpointParts): boolean {
-  const clusterId = String(parts.clusterId ?? '').trim();
-  const namespace = String(parts.namespace ?? '').trim();
-  const service = String(parts.service ?? '').trim();
-  const port = Number(parts.port);
-
-  return (
-    !!clusterId &&
-    !clusterId.includes('/') &&
-    !clusterId.includes(':') &&
-    namespace.length <= 63 &&
-    DNS_1123_LABEL.test(namespace) &&
-    service.length <= 63 &&
-    DNS_1035_LABEL.test(service) &&
-    Number.isInteger(port) &&
-    port >= 1 &&
-    port <= 65535
-  );
-}
-
-export const DEFAULT_AI_OLLAMA_URL = buildOllamaProxyEndpoint(DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS);
-
-// The Vertex AI relay of the chat backend. It takes the same requests as Ollama
-// and adds the Google credentials in the cluster. Which provider answers follows
-// from the endpoint alone, so there is no second setting to disagree with it.
-export const VERTEX_AI_ENDPOINT = buildOllamaProxyEndpoint({
-  clusterId: 'local',
-  namespace: NAMESPACE,
-  service: 'sr-chat-backend',
-  port: 80
-});
-
-export const PROVIDER_OLLAMA = 'ollama';
-export const PROVIDER_VERTEX_AI = 'vertexAI';
-
-// Whether questions sent to this endpoint leave for Google.
-export function isVertexAIEndpoint(value?: string): boolean {
-  return normalizeOllamaEndpoint(value) === VERTEX_AI_ENDPOINT;
-}
-
-// Trim an endpoint setting and drop trailing slashes so path joins do not
-// double up; an unset value is the default endpoint.
-export function normalizeOllamaEndpoint(value?: string): string {
-  const endpoint = String(value ?? '').trim() || DEFAULT_AI_OLLAMA_URL;
-
-  return endpoint.replace(/\/+$/, '');
-}
 
 // A corev1.Toleration, as the Tolerations component builds them.
 export type Toleration = {
@@ -182,10 +62,6 @@ export type HealthSettings = {
   enablePrivileged: boolean;
   /** Obfuscate customer data in the collected bundle */
   enableDataObfuscation: boolean;
-  /** The OpenAI-compatible endpoint the browser sends questions and digests to; empty resolves to the chart's default endpoint */
-  aiOllamaUrl: string;
-  /** The model the chat asks; the default when unset */
-  aiModel: string;
 };
 
 export const DEFAULT_HEALTH_SETTINGS: HealthSettings = {
@@ -199,9 +75,7 @@ export const DEFAULT_HEALTH_SETTINGS: HealthSettings = {
   sonobuoyNamespace: DEFAULT_SONOBUOY_NAMESPACE,
   tolerations: [],
   enablePrivileged: false,
-  enableDataObfuscation: false,
-  aiOllamaUrl: '',
-  aiModel: DEFAULT_AI_MODEL
+  enableDataObfuscation: false
 };
 
 // What the operator reports in the status ConfigMap; every value is a string, empty when unset
@@ -310,55 +184,12 @@ async function readConfigMap(dispatch: any, name = NAME): Promise<any | null> {
   }
 }
 
-// Reads the endpoint fields from the chart ConfigMap, falling back to parsing
-// the endpoint string of charts that predate the structured keys.
-function partsFromChartConfigMap(cm: any): OllamaProxyEndpointParts | null {
-  const data = cm?.data;
-
-  if (!data) {
-    return null;
-  }
-
-  const clusterId = String(data.clusterId ?? '').trim();
-  const namespace = String(data.namespace ?? '').trim();
-  const service = String(data.service ?? '').trim();
-  const portText = String(data.port ?? '').trim();
-  const port = Number(portText);
-
-  if (clusterId && namespace && service && portText && Number.isInteger(port) && port >= 1 && port <= 65535) {
-    return { clusterId, namespace, service, port };
-  }
-
-  return parseOllamaProxyEndpoint(data.endpoint);
-}
-
-// The default Ollama endpoint parts the chart deploys: the downstream cluster's
-// proxy parts when ollama.targetClusterId is set, or the local proxy parts in
-// the fallback mode. A chart older than sr-chat-ollama-config (its endpoint
-// string is parsed), or a read the user cannot make, falls back to the static
-// local parts.
-export async function loadOllamaEndpointDefaults(dispatch: any): Promise<OllamaProxyEndpointParts> {
-  try {
-    const cm = await readConfigMap(dispatch, OLLAMA_CONFIG_NAME);
-
-    return partsFromChartConfigMap(cm) || { ...DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS };
-  } catch (err) {
-    console.error('Failed to read the Ollama endpoint defaults:', err);
-
-    return { ...DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS };
-  }
-}
-
-// The defaults when nothing has been saved yet; endpointDefault is the chart's
-// default endpoint in use.
-export async function loadHealthSettings(
-  dispatch: any,
-  endpointDefault = DEFAULT_AI_OLLAMA_URL
-): Promise<HealthSettings> {
+// The defaults when nothing has been saved yet
+export async function loadHealthSettings(dispatch: any): Promise<HealthSettings> {
   const cm = await readConfigMap(dispatch);
 
   if (!cm) {
-    return { ...DEFAULT_HEALTH_SETTINGS, aiOllamaUrl: endpointDefault };
+    return { ...DEFAULT_HEALTH_SETTINGS };
   }
 
   return {
@@ -372,9 +203,7 @@ export async function loadHealthSettings(
     sonobuoyNamespace: parseValue(cm.data?.sonobuoyNamespace, DEFAULT_SONOBUOY_NAMESPACE),
     tolerations: parseTolerations(cm.data?.tolerations),
     enablePrivileged: parseBool(cm.data?.enablePrivileged, false),
-    enableDataObfuscation: parseBool(cm.data?.enableDataObfuscation, false),
-    aiOllamaUrl: parseValue(cm.data?.aiOllamaUrl, endpointDefault),
-    aiModel: parseValue(cm.data?.aiModel, DEFAULT_AI_MODEL)
+    enableDataObfuscation: parseBool(cm.data?.enableDataObfuscation, false)
   };
 }
 
@@ -404,7 +233,7 @@ export async function saveHealthSettings(dispatch: any, settings: Partial<Health
       data[key] = settings[key] as string;
     }
   }
-  for (const key of ['httpProxy', 'httpsProxy', 'noProxy', 'sonobuoyNamespace', 'aiOllamaUrl', 'aiModel'] as const) {
+  for (const key of ['httpProxy', 'httpsProxy', 'noProxy', 'sonobuoyNamespace'] as const) {
     if (settings[key] !== undefined) {
       data[key] = settings[key] as string;
     }
