@@ -420,7 +420,7 @@ export function prepareAnswer(
 }
 
 // healthz always answers 200; the UI decides from the body (§5.1). It is about the
-// bundle store; fetchModels tells whether the Vertex AI relay is up.
+// bundle store; fetchRelayStatus tells whether Vertex AI is configured.
 export type ChatHealth = {
   ok: boolean;
   store: string;
@@ -431,33 +431,50 @@ export async function fetchChatHealth(): Promise<ChatHealth> {
   return getJson(`${CHAT_BACKEND_URL}healthz`);
 }
 
-// fetchModels asks the relay for the model the chart pinned. null means the relay
-// is off, unreachable or timed out.
-export async function fetchModels(): Promise<string[] | null> {
-  const url = `${CHAT_BACKEND_URL}models`;
+// What the relay says about its settings. No model and no error means that Vertex AI is
+// not configured; an error with an empty text means that the relay does not answer.
+export type RelayStatus = {
+  model: string;
+  error: string | null;
+};
+
+// The reason in an error answer of the relay, in the format of the OpenAI API. Empty when
+// something else answered, such as the proxy or an operator without the relay.
+async function relayErrorMessage(response: Response): Promise<string> {
+  try {
+    const message = (await response.json())?.error?.message;
+
+    return typeof message === 'string' ? message : '';
+  } catch {
+    return '';
+  }
+}
+
+// fetchRelayStatus asks the relay for the model of the settings.
+export async function fetchRelayStatus(): Promise<RelayStatus> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
 
   try {
-    const response = await fetch(url, {
+    const response = await fetch(`${CHAT_BACKEND_URL}models`, {
       headers: { Accept: 'application/json' },
       credentials: 'same-origin',
       signal: controller.signal
     });
 
     if (!response.ok) {
-      return null;
+      return { model: '', error: await relayErrorMessage(response) };
     }
     const body = await response.json();
 
     if (!Array.isArray(body?.data)) {
-      return null;
+      return { model: '', error: '' };
     }
 
-    return body.data.map((model: any) => model?.id).filter((id: any): id is string => typeof id === 'string');
+    return { model: body.data[0]?.id || '', error: null };
   } catch {
-    // The endpoint is unreachable or timed out; the caller shows inference offline.
-    return null;
+    // Unreachable or timed out; the caller shows inference offline.
+    return { model: '', error: '' };
   } finally {
     clearTimeout(timer);
   }
@@ -606,10 +623,12 @@ export async function streamChatAnswer(
       }
 
       if (!response.ok) {
-        if (response.body) {
-          response.body.cancel().catch(() => {});
+        const reason = await relayErrorMessage(response);
+
+        if (controller.signal.aborted) {
+          throw abortError();
         }
-        throw new ChatError('internal', `the LLM endpoint answered ${response.status}`);
+        throw new ChatError('internal', reason || `the LLM endpoint answered ${response.status}`);
       }
       if (!response.body) {
         throw new ChatError('internal', 'the LLM answer has no stream body');

@@ -4,6 +4,7 @@ import Loading from '@shell/components/Loading';
 import { filterOnlyKubernetesClusters } from '@shell/utils/cluster';
 import { Banner } from '@components/Banner';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
+import LizSettingsPanel from '../components/LizSettingsPanel.vue';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
 import { DEFAULT_HEALTH_SETTINGS, loadHealthSettings } from '../utils/health-settings';
 import {
@@ -13,7 +14,7 @@ import {
   cancelActiveAnswers,
   conversation,
   fetchChatHealth,
-  fetchModels,
+  fetchRelayStatus,
   prepareAnswer,
   streamChatAnswer,
   trimHistory
@@ -36,21 +37,23 @@ const QUESTION_MAX_BYTES = 4096;
 // backend health are doing (§5.1), the digest view shows the evidence an answer
 // is grounded in (built live with kubectl reads), and the input sends questions:
 // it builds the live digest, prepares the prompt, and streams the completion
-// into the bubble. The model and credentials belong to the operator chart, so
-// there is nothing to set here.
+// into the bubble. Vertex AI is configured in the Settings panel; the credentials
+// stay in a Secret that only the chat backend reads.
 export default {
   name: 'LizPage',
 
   components: {
     Loading,
     Banner,
-    LizDigestPanel
+    LizDigestPanel,
+    LizSettingsPanel
   },
 
   data() {
     return {
       schemaMissing: false,
-      // backend store health plus the relay's model: null until
+      showSettings: false,
+      // backend store health plus the relay status: null until
       // the first refresh
       health: null,
       healthFailed: false,
@@ -167,7 +170,10 @@ export default {
       if (this.health.store === 'unreachable') {
         return { state: 'error', label: this.t('sr.liz.pill.storeUnreachable') };
       }
-      if (this.health.models === null) {
+      if (this.unconfigured) {
+        return { state: 'muted', label: this.t('sr.liz.pill.notConfigured') };
+      }
+      if (this.health.relay.error !== null) {
         return { state: 'warning', label: this.t('sr.liz.pill.inferenceOffline') };
       }
 
@@ -186,16 +192,23 @@ export default {
       if (this.health.store === 'unreachable') {
         out.push(this.t('sr.liz.issue.store'));
       }
-      if (this.health.models === null) {
-        out.push(this.t('sr.liz.issue.vertexAI'));
+      if (this.unconfigured) {
+        out.push(this.t('sr.liz.issue.notConfigured'));
+      } else if (this.health.relay.error !== null) {
+        out.push(this.health.relay.error || this.t('sr.liz.issue.vertexAI'));
       }
 
       return out;
     },
 
-    // The model of the chart, as the relay reports it; empty until it answers
+    // The model of the settings, as the relay reports it; empty until it answers
     model() {
-      return this.health?.models?.[0] || '';
+      return this.health?.relay.model || '';
+    },
+
+    // The relay answers, and says that nothing has been set
+    unconfigured() {
+      return !!this.health && !this.health.relay.model && this.health.relay.error === null;
     },
 
     questionBytes() {
@@ -206,10 +219,11 @@ export default {
       return this.questionBytes > QUESTION_MAX_BYTES;
     },
 
-    // §5.2: sending is always possible. The prompt is grounded in the live digest
-    // built from kubectl reads; an over-long question is caught here.
+    // §5.2: sending is possible unless Vertex AI is not configured. The prompt is
+    // grounded in the live digest built from kubectl reads; an over-long question is
+    // caught here.
     canSend() {
-      return !this.questionTooLong && this.question.trim().length > 0;
+      return !this.unconfigured && !this.questionTooLong && this.question.trim().length > 0;
     }
   },
 
@@ -287,19 +301,18 @@ export default {
       try {
         const backend = await fetchChatHealth();
 
-        // null means the relay is off or unreachable
-        const models = await fetchModels();
+        const relay = await fetchRelayStatus();
 
-        // A newer refresh may be asking another endpoint
+        // A newer refresh may have been started by a change of the settings
         if (request !== this.healthRequest) {
           return;
         }
 
         this.health = {
-          ok: backend.store === 'ok' && models !== null,
+          ok: backend.store === 'ok' && relay.error === null && !!relay.model,
           store: backend.store,
           version: backend.version,
-          models
+          relay
         };
         this.healthFailed = false;
       } catch (err) {
@@ -475,6 +488,15 @@ export default {
           <i class="icon icon-refresh" />
           {{ t('sr.liz.reset') }}
         </button>
+        <button
+          v-if="!schemaMissing"
+          type="button"
+          class="btn role-secondary btn-sm"
+          data-testid="sr-liz-settings-toggle"
+          @click="showSettings = !showSettings">
+          <i class="icon icon-gear" />
+          {{ t('sr.liz.settings.button') }}
+        </button>
       </div>
     </div>
 
@@ -486,6 +508,8 @@ export default {
       <Banner v-if="settingsError" color="warning">
         {{ t('sr.healthEngine.settings.loadFailed', { error: settingsError }, true) }}
       </Banner>
+
+      <LizSettingsPanel v-if="showSettings" @saved="refreshHealth" @close="showSettings = false" />
 
       <div class="liz-body">
         <div class="liz-messages" data-testid="sr-liz-messages">

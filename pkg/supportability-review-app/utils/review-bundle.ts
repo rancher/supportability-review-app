@@ -5,9 +5,9 @@ import { DEFAULT_SONOBUOY_NAMESPACE, type HealthSettings } from './health-settin
 export const BUNDLE_STORE_URL =
   '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-bundle-app-frontend-service:80/proxy/';
 
-// The chat backend, reached the same way. Its API under /v1/ is healthz and, when the
-// chart enables it, the Vertex AI relay (models and chat/completions). Digests are built
-// by the Extension from live kubectl reads.
+// The chat backend, reached the same way. Its API under /v1/ is healthz and
+// the Vertex AI relay (models and chat/completions), which follows the settings of the Liz
+// page. Digests are built by the Extension from live kubectl reads.
 export const CHAT_BACKEND_URL =
   '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-chat-backend:80/proxy/v1/';
 
