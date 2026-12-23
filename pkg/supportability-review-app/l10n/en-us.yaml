@@ -418,18 +418,14 @@ sr:
     noNotificationCenter: Rancher versions before 2.12 have no Notification Center, so progress is only shown on this page. Keep this page open until the download finishes.
   liz:
     title: Liz
-    subtitle: AI Assistant • In-Cluster Inference (0 Bytes External Egress)
-    subtitleVertexAI: AI Assistant • Google Vertex AI (Data Is Sent to Google)
+    subtitle: AI Assistant • Google Vertex AI (Data Is Sent to Google)
     reset: Reset Chat
     resetTooltip: Clear this conversation and start over
-    intro: Ask Liz about your clusters, grounded in live cluster data read with kubectl. Answers arrive as a stream from the Ollama endpoint. Below you can see the evidence digest, and in Settings the endpoint it goes to.
-    introVertexAI: Ask Liz about your clusters, grounded in live cluster data read with kubectl. Answers arrive as a stream from Google Vertex AI. Below you can see the evidence digest that is sent with a question, and in Settings the provider it goes to.
-    modelTag: 'Ollama: { model }'
-    modelTagVertexAI: 'Vertex AI: { model }'
+    intro: Ask Liz about your clusters, grounded in live cluster data read with kubectl. Answers arrive as a stream from Google Vertex AI. Below you can see the evidence digest that is sent with a question.
+    modelTag: 'Vertex AI: { model }'
     send: Send
     input:
-      placeholder: Ask Liz a question (100% local)...
-      placeholderVertexAI: Ask Liz a question (sent to Google Vertex AI)...
+      placeholder: Ask Liz a question (sent to Google Vertex AI)...
     answer:
       queued: Thinking…
       empty: '(no answer text)'
@@ -447,22 +443,15 @@ sr:
       omitted: '{ count } more detected errors were left out to make room.'
       truncated: Some earlier turns were dropped to keep the history within its limits.
     pill:
-      local: 100% Local
-      inferenceOffline: Local • Inference Offline
-      storeUnreachable: Local • Store Unreachable
-      vertexAI: External • Vertex AI
-      vertexAIOffline: Vertex AI • Inference Offline
-      vertexAIStoreUnreachable: Vertex AI • Store Unreachable
+      external: External • Vertex AI
+      inferenceOffline: Vertex AI • Inference Offline
+      storeUnreachable: Vertex AI • Store Unreachable
       backendUnreachable: Chat Backend Unreachable
       checking: Checking...
     issue:
       store: The bundle store cannot be reached
-      ollama: The model endpoint cannot be reached
       vertexAI: The Vertex AI relay does not answer. It must be enabled in the operator chart (vertexAI.enabled)
-    egress:
-      local: '<strong>100% Local:</strong> answers are produced by your own Ollama through the Rancher proxy. Nothing leaves the Rancher environment.'
-      externalWarning: 'This endpoint is outside the default Ollama endpoint: questions and digests would be sent to { endpoint }.'
-      vertexAI: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs, are sent to Google Vertex AI.'
+    egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs, are sent to Google Vertex AI.'
     digest:
       title: Evidence for answers
       generated: 'Generated { when }'
@@ -483,33 +472,6 @@ sr:
         name: Cluster
         version: K8s Version
         nodes: Nodes
-    settings:
-      button: Settings
-      title: Chat Settings
-      saving: Saving…
-      saved: Saved
-      saveFailed: 'Failed to save the chat settings: { error }'
-      provider: Provider
-      providerHint: Where answers are produced. This setting is shared by every user of Liz.
-      providerOllama: Ollama (local)
-      providerVertexAI: Google Vertex AI (external)
-      vertexAIWarning: Questions, conversations, cluster data and kubectl results, including pod logs, will be sent to Google for every user of Liz. The project, location, model and credentials are set in the operator chart (vertexAI).
-      cluster: Downstream Cluster
-      clusterPlaceholder: Select a downstream cluster
-      clusterHint: The cluster whose Rancher service proxy reaches Ollama.
-      namespace: Namespace
-      namespaceHint: The namespace of the Ollama Service on that cluster. Namespaces load from the cluster; the configured namespace stays selectable if loading fails.
-      namespacesLoadFailed: 'Namespaces could not be loaded for this cluster: { error }'
-      service: Service Name
-      serviceHint: The Ollama Service name; the proxy path uses http:<service>:<port>.
-      port: Port
-      portHint: The Ollama Service port (1–65535).
-      endpointInvalid: Enter a cluster, namespace, service name and port 1–65535.
-      legacyExternalWarning: 'The configured endpoint { endpoint } is not a Rancher service proxy endpoint; these fields cannot represent it. Saving them replaces it.'
-      model: Model
-      modelPlaceholder: Select a model
-      modelHint: The model to ask. The endpoint's own model list will show suggestions once it is reachable.
-      modelHintListed: Suggestions are the models the endpoint reports; any other name can be typed too.
 
 typeLabel:
   sr.cattle.io.reviewbundle: Review Bundles

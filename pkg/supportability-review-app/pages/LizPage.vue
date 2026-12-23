@@ -4,19 +4,8 @@ import Loading from '@shell/components/Loading';
 import { filterOnlyKubernetesClusters } from '@shell/utils/cluster';
 import { Banner } from '@components/Banner';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
-import LizSettingsPanel from '../components/LizSettingsPanel.vue';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
-import {
-  DEFAULT_AI_MODEL,
-  DEFAULT_AI_OLLAMA_URL,
-  DEFAULT_HEALTH_SETTINGS,
-  DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS,
-  buildOllamaProxyEndpoint,
-  isVertexAIEndpoint,
-  loadHealthSettings,
-  loadOllamaEndpointDefaults,
-  saveHealthSettings
-} from '../utils/health-settings';
+import { DEFAULT_HEALTH_SETTINGS, loadHealthSettings } from '../utils/health-settings';
 import {
   ChatError,
   answerControllers,
@@ -24,7 +13,7 @@ import {
   cancelActiveAnswers,
   conversation,
   fetchChatHealth,
-  fetchOllamaModels,
+  fetchModels,
   prepareAnswer,
   streamChatAnswer,
   trimHistory
@@ -35,34 +24,33 @@ import { buildKubectlDigest } from '../utils/kubectl-digest';
 const DATE_FORMAT = 'date-format';
 const TIME_FORMAT = 'time-format';
 
-// How often the backend store health and the browser's Ollama probe are polled
+// How often the backend store health and the Vertex AI relay are polled
 // for the banner.
 const HEALTH_REFRESH_MS = 30 * 1000;
 
 // `question`'s limit, enforced client-side so an oversized question is a local
-// message instead of being sent to Ollama.
+// message instead of being sent to the model.
 const QUESTION_MAX_BYTES = 4096;
 
-// The Liz chat page: the header shows what the endpoint the browser calls and
-// the chat backend health are doing (§5.1), the settings panel edits the two
-// chat keys (§6.8), the digest view shows the evidence an answer is grounded
-// in (built live with kubectl reads), and the input sends questions: it builds
-// the live digest, prepares the prompt, and streams the Ollama completion into
-// the bubble.
+// The Liz chat page: the header shows what the Vertex AI relay and the chat
+// backend health are doing (§5.1), the digest view shows the evidence an answer
+// is grounded in (built live with kubectl reads), and the input sends questions:
+// it builds the live digest, prepares the prompt, and streams the completion
+// into the bubble. The model and credentials belong to the operator chart, so
+// there is nothing to set here.
 export default {
   name: 'LizPage',
 
   components: {
     Loading,
     Banner,
-    LizDigestPanel,
-    LizSettingsPanel
+    LizDigestPanel
   },
 
   data() {
     return {
       schemaMissing: false,
-      // backend store health plus the browser's Ollama model probe: null until
+      // backend store health plus the relay's model: null until
       // the first refresh
       health: null,
       healthFailed: false,
@@ -70,16 +58,7 @@ export default {
       healthRequest: 0,
       // The defaults while they are being read; why a failure to read them is also shown
       settings: { ...DEFAULT_HEALTH_SETTINGS },
-      // The chart's default Ollama endpoint (§6.8), from sr-chat-ollama-config:
-      // the parts the settings panel fields edit, and the assembled endpoint;
-      // the static local ones before they are read and for older charts
-      ollamaDefaultEndpointParts: { ...DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS },
-      ollamaDefaultEndpoint: DEFAULT_AI_OLLAMA_URL,
       settingsError: null,
-      showSettings: false,
-      settingsSaveStatus: null,
-      settingsSaveError: null,
-      pendingSettings: null,
       question: '',
       // The live digest built from kubectl reads, with its loading/error state;
       // digestPromise is shared by the evidence panel and Submit so a question
@@ -121,13 +100,7 @@ export default {
 
     await Promise.all([
       this.$store.dispatch('management/findAll', { type: MANAGEMENT.CLUSTER }).catch(() => []),
-      loadOllamaEndpointDefaults(this.$store.dispatch)
-        .then((parts) => {
-          this.ollamaDefaultEndpointParts = { ...parts };
-          this.ollamaDefaultEndpoint = buildOllamaProxyEndpoint(parts);
-
-          return loadHealthSettings(this.$store.dispatch, this.ollamaDefaultEndpoint);
-        })
+      loadHealthSettings(this.$store.dispatch)
         .then((settings) => {
           this.settings = settings;
         })
@@ -137,7 +110,6 @@ export default {
         })
     ]);
 
-    // After the settings are read: the Ollama probe uses the configured endpoint.
     await this.refreshHealth();
     // The digest fills in below on its own; the page shows right away.
     this.ensureDigest().catch((err) => console.error('Failed to read the cluster digest:', err));
@@ -180,7 +152,7 @@ export default {
       }));
     },
 
-    // The header pill: backend store and browser Ollama probe states (§5.1),
+    // The header pill: backend store and Vertex AI relay states (§5.1),
     // muted until the first refresh answers
     pill() {
       if (this.schemaMissing) {
@@ -193,23 +165,14 @@ export default {
         return { state: 'muted', label: this.t('sr.liz.pill.checking') };
       }
       if (this.health.store === 'unreachable') {
-        return {
-          state: 'error',
-          label: this.t(this.isVertexAI ? 'sr.liz.pill.vertexAIStoreUnreachable' : 'sr.liz.pill.storeUnreachable')
-        };
+        return { state: 'error', label: this.t('sr.liz.pill.storeUnreachable') };
       }
       if (this.health.models === null) {
-        return {
-          state: 'warning',
-          label: this.t(this.isVertexAI ? 'sr.liz.pill.vertexAIOffline' : 'sr.liz.pill.inferenceOffline')
-        };
-      }
-      if (this.isVertexAI) {
-        // Working, but not green: data leaves the environment
-        return { state: 'warning', label: this.t('sr.liz.pill.vertexAI') };
+        return { state: 'warning', label: this.t('sr.liz.pill.inferenceOffline') };
       }
 
-      return { state: 'success', label: this.t('sr.liz.pill.local') };
+      // Working, but not green: data leaves the environment
+      return { state: 'warning', label: this.t('sr.liz.pill.external') };
     },
 
     // The dependency states the banner can name, shown under the subtitle when
@@ -224,39 +187,15 @@ export default {
         out.push(this.t('sr.liz.issue.store'));
       }
       if (this.health.models === null) {
-        out.push(this.t(this.isVertexAI ? 'sr.liz.issue.vertexAI' : 'sr.liz.issue.ollama'));
+        out.push(this.t('sr.liz.issue.vertexAI'));
       }
 
       return out;
     },
 
-    // The endpoint the browser calls: the configured setting when set,
-    // otherwise the chart's default endpoint
-    ollamaEndpoint() {
-      return this.settings?.aiOllamaUrl || this.ollamaDefaultEndpoint;
-    },
-
-    // Every claim on this page about where data goes follows from this
-    isVertexAI() {
-      return isVertexAIEndpoint(this.ollamaEndpoint);
-    },
-
-    // The model asked. The chart pins the one of Vertex AI and the relay reports
-    // it; aiModel stays the Ollama model, for when the user switches back
+    // The model of the chart, as the relay reports it; empty until it answers
     model() {
-      if (this.isVertexAI) {
-        return this.health?.models?.[0] || '';
-      }
-
-      return this.settings?.aiModel || DEFAULT_AI_MODEL;
-    },
-
-    modelTag() {
-      if (!this.model) {
-        return '';
-      }
-
-      return this.t(this.isVertexAI ? 'sr.liz.modelTagVertexAI' : 'sr.liz.modelTag', { model: this.model }, true);
+      return this.health?.models?.[0] || '';
     },
 
     questionBytes() {
@@ -267,9 +206,8 @@ export default {
       return this.questionBytes > QUESTION_MAX_BYTES;
     },
 
-    // §5.2: sending is always possible; Ollama's own queue serializes concurrent
-    // answers. The prompt is grounded in the live digest built from kubectl
-    // reads; an over-long question is caught here.
+    // §5.2: sending is always possible. The prompt is grounded in the live digest
+    // built from kubectl reads; an over-long question is caught here.
     canSend() {
       return !this.questionTooLong && this.question.trim().length > 0;
     }
@@ -349,9 +287,8 @@ export default {
       try {
         const backend = await fetchChatHealth();
 
-        // The Ollama probe runs from the browser so the Rancher proxy path gets
-        // the session cookie; null means the endpoint is unreachable.
-        const models = await fetchOllamaModels(this.ollamaEndpoint);
+        // null means the relay is off or unreachable
+        const models = await fetchModels();
 
         // A newer refresh may be asking another endpoint
         if (request !== this.healthRequest) {
@@ -390,59 +327,6 @@ export default {
       }, HEALTH_REFRESH_MS);
     },
 
-    toggleSettings() {
-      this.showSettings = !this.showSettings;
-
-      // Don't carry "Saved" over to the next time the panel is opened
-      if (this.settingsSaveStatus === 'saved') {
-        this.settingsSaveStatus = null;
-      }
-    },
-
-    // Called by the settings panel with the keys that changed; saves run one at a
-    // time, the newest change last, as on the Engine page. The values go to the
-    // Engine Settings ConfigMap, which the Extension reads and probes (§6.8).
-    async saveSettings(changes) {
-      if (!Object.keys(changes).length) {
-        return;
-      }
-      const previousEndpoint = this.ollamaEndpoint;
-
-      this.settings = { ...this.settings, ...changes };
-      if (this.ollamaEndpoint !== previousEndpoint) {
-        // What is known is about the previous endpoint
-        this.healthRequest++;
-        this.health = null;
-      }
-      this.pendingSettings = { ...this.pendingSettings, ...changes };
-
-      if (this.settingsSaveStatus === 'saving') {
-        return;
-      }
-
-      this.settingsSaveStatus = 'saving';
-
-      while (this.pendingSettings) {
-        const next = this.pendingSettings;
-
-        this.pendingSettings = null;
-
-        try {
-          await saveHealthSettings(this.$store.dispatch, next);
-          this.settingsError = null;
-          this.settingsSaveError = null;
-
-          // The browser probes the endpoint right away; show the result
-          this.refreshHealth();
-        } catch (err) {
-          console.error('Failed to save the chat settings:', err);
-          this.settingsSaveError = err?.message || String(err);
-        }
-      }
-
-      this.settingsSaveStatus = this.settingsSaveError ? 'error' : 'saved';
-    },
-
     // The conversation is UI-side only (§5.2), so reset is clearing it — and
     // aborting the answer fetches that were writing into it. Cleared in place:
     // the array is the module's, and replacing the reference would leave the
@@ -459,7 +343,6 @@ export default {
       }
       const question = this.question.trim();
       const digestReady = !!this.digest;
-      const endpointSetting = this.ollamaEndpoint;
       const model = this.model;
       const turns = buildChatHistory(this.messages);
       const { history, truncated } = trimHistory(turns);
@@ -514,7 +397,6 @@ export default {
 
         msg.stage = 'generating';
         await streamChatAnswer(
-          endpointSetting,
           prepared.request,
           controller,
           (text) => {
@@ -572,27 +454,17 @@ export default {
         <div class="liz-title-row">
           <h1 class="liz-title">{{ t('sr.liz.title') }}</h1>
           <span v-if="pill" class="liz-pill" :class="pill.state" data-testid="sr-liz-pill">
-            <i class="icon" :class="isVertexAI ? 'icon-external-link' : 'icon-lock'" />
+            <i class="icon icon-external-link" />
             {{ pill.label }}
           </span>
         </div>
         <div class="liz-subtitle">
           <span v-if="healthIssues.length">{{ healthIssues.join(' · ') }}</span>
-          <span v-else>{{ t(isVertexAI ? 'sr.liz.subtitleVertexAI' : 'sr.liz.subtitle') }}</span>
+          <span v-else>{{ t('sr.liz.subtitle') }}</span>
         </div>
       </div>
       <div class="liz-header-actions">
-        <button
-          type="button"
-          class="btn role-secondary btn-sm"
-          :class="{ active: showSettings }"
-          :disabled="schemaMissing"
-          data-testid="sr-liz-settings-toggle"
-          @click="toggleSettings">
-          <i class="icon icon-gear" />
-          {{ t('sr.liz.settings.button') }}
-        </button>
-        <span v-if="modelTag" class="liz-model-tag" :title="ollamaEndpoint">{{ modelTag }}</span>
+        <span v-if="model" class="liz-model-tag">{{ t('sr.liz.modelTag', { model }, true) }}</span>
         <button
           type="button"
           class="btn role-secondary btn-sm"
@@ -611,16 +483,6 @@ export default {
     </Banner>
 
     <template v-else>
-      <LizSettingsPanel
-        v-if="showSettings"
-        :value="settings"
-        :default-endpoint-parts="ollamaDefaultEndpointParts"
-        :cluster-names="clusterNames"
-        :models="health ? health.models : null"
-        :save-status="settingsSaveStatus"
-        :save-error="settingsSaveError"
-        @change="saveSettings"
-        @close="showSettings = false" />
       <Banner v-if="settingsError" color="warning">
         {{ t('sr.healthEngine.settings.loadFailed', { error: settingsError }, true) }}
       </Banner>
@@ -628,7 +490,7 @@ export default {
       <div class="liz-body">
         <div class="liz-messages" data-testid="sr-liz-messages">
           <div class="liz-msg assistant" data-testid="sr-liz-intro">
-            {{ t(isVertexAI ? 'sr.liz.introVertexAI' : 'sr.liz.intro') }}
+            {{ t('sr.liz.intro') }}
           </div>
           <div v-for="(m, i) in messages" :key="i" class="liz-msg" :class="m.role">
             <div class="liz-msg-content" :class="{ empty: !m.content }">{{ m.content }}</div>
@@ -686,7 +548,7 @@ export default {
             v-model="question"
             type="text"
             class="liz-input"
-            :placeholder="t(isVertexAI ? 'sr.liz.input.placeholderVertexAI' : 'sr.liz.input.placeholder')"
+            :placeholder="t('sr.liz.input.placeholder')"
             :maxlength="$options.QUESTION_MAX_BYTES"
             data-testid="sr-liz-input"
             @keyup.enter="submit" />
@@ -704,10 +566,8 @@ export default {
           </button>
         </div>
 
-        <!-- while the health state is not known, nothing is claimed to be local; that data
-             leaves for Google is said regardless -->
-        <div v-if="health || isVertexAI" class="liz-privacy-footer" data-testid="sr-liz-privacy">
-          <span v-clean-html="t(isVertexAI ? 'sr.liz.egress.vertexAI' : 'sr.liz.egress.local', {}, true)" />
+        <div class="liz-privacy-footer" data-testid="sr-liz-privacy">
+          <span v-clean-html="t('sr.liz.egress', {}, true)" />
         </div>
       </div>
     </template>
