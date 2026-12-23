@@ -169,7 +169,8 @@ export function expectedScheduleStatus(settings: HealthSettings) {
   };
 }
 
-async function readConfigMap(dispatch: any, name = NAME): Promise<any | null> {
+// null when there is none
+export async function readConfigMap(dispatch: any, name = NAME): Promise<any | null> {
   try {
     return await dispatch(
       'management/request',
@@ -219,6 +220,34 @@ export async function loadHealthStatus(dispatch: any): Promise<HealthStatus | nu
   return Object.fromEntries(STATUS_KEYS.map((k) => [k, String(cm.data?.[k] ?? '')])) as HealthStatus;
 }
 
+// Creates the ConfigMap, or merges `data` into the one that is there.
+export async function writeConfigMap(dispatch: any, name: string, data: Record<string, string>): Promise<void> {
+  const cm = await readConfigMap(dispatch, name);
+
+  if (cm) {
+    await dispatch(
+      'management/request',
+      {
+        url: `${CONFIGMAPS_URL}/${name}`,
+        method: 'patch',
+        headers: { 'content-type': 'application/merge-patch+json' },
+        data: { data }
+      },
+      { root: true }
+    );
+  } else {
+    await dispatch(
+      'management/request',
+      {
+        url: CONFIGMAPS_URL,
+        method: 'post',
+        data: { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name, namespace: NAMESPACE }, data }
+      },
+      { root: true }
+    );
+  }
+}
+
 // Writes only the keys given in `settings` with a JSON merge patch, so the other keys of
 // the ConfigMap (such as those written by kubectl or a later version) are kept, and two
 // saves of different keys don't conflict.
@@ -250,28 +279,5 @@ export async function saveHealthSettings(dispatch: any, settings: Partial<Health
     return;
   }
 
-  const cm = await readConfigMap(dispatch);
-
-  if (cm) {
-    await dispatch(
-      'management/request',
-      {
-        url: `${CONFIGMAPS_URL}/${NAME}`,
-        method: 'patch',
-        headers: { 'content-type': 'application/merge-patch+json' },
-        data: { data }
-      },
-      { root: true }
-    );
-  } else {
-    await dispatch(
-      'management/request',
-      {
-        url: CONFIGMAPS_URL,
-        method: 'post',
-        data: { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: NAME, namespace: NAMESPACE }, data }
-      },
-      { root: true }
-    );
-  }
+  await writeConfigMap(dispatch, NAME, data);
 }
