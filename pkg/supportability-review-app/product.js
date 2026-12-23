@@ -110,11 +110,12 @@ export function init($extension, store) {
   });
 
   // the Liz chat page, listed below Log Downloads. It shows the chat backend's
-  // digest evidence and store health, probes Ollama from the browser, and sends
-  // questions straight to the Ollama endpoint.
+  // store health, probes the model endpoint from the browser, and sends questions
+  // to it: Ollama, or Vertex AI through the chat backend. The label makes no claim
+  // about where answers come from; the page does, from the endpoint in use.
   virtualType({
     labelKey: 'sr.menuLabels.liz',
-    label: 'Liz (100% Local)',
+    label: 'Liz',
     name: SR_APP_PAGES.LIZ,
     weight: 6.5,
     route: createRoute(SR_APP_PAGES.LIZ, {})

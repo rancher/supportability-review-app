@@ -12,6 +12,7 @@ import {
   DEFAULT_HEALTH_SETTINGS,
   DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS,
   buildOllamaProxyEndpoint,
+  isVertexAIEndpoint,
   loadHealthSettings,
   loadOllamaEndpointDefaults,
   saveHealthSettings
@@ -66,6 +67,7 @@ export default {
       health: null,
       healthFailed: false,
       healthTimer: null,
+      healthRequest: 0,
       // The defaults while they are being read; why a failure to read them is also shown
       settings: { ...DEFAULT_HEALTH_SETTINGS },
       // The chart's default Ollama endpoint (§6.8), from sr-chat-ollama-config:
@@ -191,10 +193,20 @@ export default {
         return { state: 'muted', label: this.t('sr.liz.pill.checking') };
       }
       if (this.health.store === 'unreachable') {
-        return { state: 'error', label: this.t('sr.liz.pill.storeUnreachable') };
+        return {
+          state: 'error',
+          label: this.t(this.isVertexAI ? 'sr.liz.pill.vertexAIStoreUnreachable' : 'sr.liz.pill.storeUnreachable')
+        };
       }
       if (this.health.models === null) {
-        return { state: 'warning', label: this.t('sr.liz.pill.inferenceOffline') };
+        return {
+          state: 'warning',
+          label: this.t(this.isVertexAI ? 'sr.liz.pill.vertexAIOffline' : 'sr.liz.pill.inferenceOffline')
+        };
+      }
+      if (this.isVertexAI) {
+        // Working, but not green: data leaves the environment
+        return { state: 'warning', label: this.t('sr.liz.pill.vertexAI') };
       }
 
       return { state: 'success', label: this.t('sr.liz.pill.local') };
@@ -212,7 +224,7 @@ export default {
         out.push(this.t('sr.liz.issue.store'));
       }
       if (this.health.models === null) {
-        out.push(this.t('sr.liz.issue.ollama'));
+        out.push(this.t(this.isVertexAI ? 'sr.liz.issue.vertexAI' : 'sr.liz.issue.ollama'));
       }
 
       return out;
@@ -224,8 +236,27 @@ export default {
       return this.settings?.aiOllamaUrl || this.ollamaDefaultEndpoint;
     },
 
-    modelTag() {
+    // Every claim on this page about where data goes follows from this
+    isVertexAI() {
+      return isVertexAIEndpoint(this.ollamaEndpoint);
+    },
+
+    // The model asked. The chart pins the one of Vertex AI and the relay reports
+    // it; aiModel stays the Ollama model, for when the user switches back
+    model() {
+      if (this.isVertexAI) {
+        return this.health?.models?.[0] || '';
+      }
+
       return this.settings?.aiModel || DEFAULT_AI_MODEL;
+    },
+
+    modelTag() {
+      if (!this.model) {
+        return '';
+      }
+
+      return this.t(this.isVertexAI ? 'sr.liz.modelTagVertexAI' : 'sr.liz.modelTag', { model: this.model }, true);
     },
 
     questionBytes() {
@@ -313,12 +344,19 @@ export default {
     },
 
     async refreshHealth() {
+      const request = ++this.healthRequest;
+
       try {
         const backend = await fetchChatHealth();
 
         // The Ollama probe runs from the browser so the Rancher proxy path gets
         // the session cookie; null means the endpoint is unreachable.
         const models = await fetchOllamaModels(this.ollamaEndpoint);
+
+        // A newer refresh may be asking another endpoint
+        if (request !== this.healthRequest) {
+          return;
+        }
 
         this.health = {
           ok: backend.store === 'ok' && models !== null,
@@ -328,6 +366,9 @@ export default {
         };
         this.healthFailed = false;
       } catch (err) {
+        if (request !== this.healthRequest) {
+          return;
+        }
         // The backend or the proxy did not answer; the banner says so, quietly,
         // and the next poll tries again
         console.error('Failed to read the chat backend health:', err);
@@ -365,7 +406,14 @@ export default {
       if (!Object.keys(changes).length) {
         return;
       }
+      const previousEndpoint = this.ollamaEndpoint;
+
       this.settings = { ...this.settings, ...changes };
+      if (this.ollamaEndpoint !== previousEndpoint) {
+        // What is known is about the previous endpoint
+        this.healthRequest++;
+        this.health = null;
+      }
       this.pendingSettings = { ...this.pendingSettings, ...changes };
 
       if (this.settingsSaveStatus === 'saving') {
@@ -412,7 +460,7 @@ export default {
       const question = this.question.trim();
       const digestReady = !!this.digest;
       const endpointSetting = this.ollamaEndpoint;
-      const model = this.settings.aiModel || DEFAULT_AI_MODEL;
+      const model = this.model;
       const turns = buildChatHistory(this.messages);
       const { history, truncated } = trimHistory(turns);
 
@@ -483,6 +531,7 @@ export default {
         msg.streaming = false;
         msg.stage = null;
         msg.error = err instanceof ChatError ? err.code : 'internal';
+        msg.errorDetail = err?.message || String(err);
         return;
       } finally {
         cleanup();
@@ -523,13 +572,13 @@ export default {
         <div class="liz-title-row">
           <h1 class="liz-title">{{ t('sr.liz.title') }}</h1>
           <span v-if="pill" class="liz-pill" :class="pill.state" data-testid="sr-liz-pill">
-            <i class="icon icon-lock" />
+            <i class="icon" :class="isVertexAI ? 'icon-external-link' : 'icon-lock'" />
             {{ pill.label }}
           </span>
         </div>
         <div class="liz-subtitle">
           <span v-if="healthIssues.length">{{ healthIssues.join(' · ') }}</span>
-          <span v-else>{{ t('sr.liz.subtitle') }}</span>
+          <span v-else>{{ t(isVertexAI ? 'sr.liz.subtitleVertexAI' : 'sr.liz.subtitle') }}</span>
         </div>
       </div>
       <div class="liz-header-actions">
@@ -543,7 +592,7 @@ export default {
           <i class="icon icon-gear" />
           {{ t('sr.liz.settings.button') }}
         </button>
-        <span v-if="modelTag" class="liz-model-tag" :title="ollamaEndpoint">Ollama: {{ modelTag }}</span>
+        <span v-if="modelTag" class="liz-model-tag" :title="ollamaEndpoint">{{ modelTag }}</span>
         <button
           type="button"
           class="btn role-secondary btn-sm"
@@ -579,7 +628,7 @@ export default {
       <div class="liz-body">
         <div class="liz-messages" data-testid="sr-liz-messages">
           <div class="liz-msg assistant" data-testid="sr-liz-intro">
-            {{ t('sr.liz.intro') }}
+            {{ t(isVertexAI ? 'sr.liz.introVertexAI' : 'sr.liz.intro') }}
           </div>
           <div v-for="(m, i) in messages" :key="i" class="liz-msg" :class="m.role">
             <div class="liz-msg-content" :class="{ empty: !m.content }">{{ m.content }}</div>
@@ -589,6 +638,9 @@ export default {
             </div>
             <div v-if="m.error" class="liz-msg-error" data-testid="sr-liz-answer-error">
               {{ errorText(m.error) }}
+              <div v-if="m.errorDetail" class="liz-msg-error-detail" data-testid="sr-liz-answer-error-detail">
+                {{ m.errorDetail }}
+              </div>
             </div>
             <!-- §5.3 meta.cited: the digest errors this answer was built on,
                  expandable against the evidence panel's list (§3b) -->
@@ -634,7 +686,7 @@ export default {
             v-model="question"
             type="text"
             class="liz-input"
-            :placeholder="t('sr.liz.input.placeholder')"
+            :placeholder="t(isVertexAI ? 'sr.liz.input.placeholderVertexAI' : 'sr.liz.input.placeholder')"
             :maxlength="$options.QUESTION_MAX_BYTES"
             data-testid="sr-liz-input"
             @keyup.enter="submit" />
@@ -652,9 +704,10 @@ export default {
           </button>
         </div>
 
-        <!-- while the health state is not known, nothing is claimed here; the pill says it -->
-        <div v-if="health" class="liz-privacy-footer" data-testid="sr-liz-privacy">
-          <span v-clean-html="t('sr.liz.egress.local', {}, true)" />
+        <!-- while the health state is not known, nothing is claimed to be local; that data
+             leaves for Google is said regardless -->
+        <div v-if="health || isVertexAI" class="liz-privacy-footer" data-testid="sr-liz-privacy">
+          <span v-clean-html="t(isVertexAI ? 'sr.liz.egress.vertexAI' : 'sr.liz.egress.local', {}, true)" />
         </div>
       </div>
     </template>
@@ -813,6 +866,12 @@ export default {
         // background, which in the light theme is white — fine on the pill's
         // colored chips, invisible as a message on the page background.
         color: var(--error);
+
+        .liz-msg-error-detail {
+          font-size: 12px;
+          color: var(--muted);
+          overflow-wrap: anywhere;
+        }
       }
 
       .liz-cited {

@@ -5,7 +5,7 @@
 // only asked for healthz here.
 
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
-import { normalizeOllamaEndpoint } from './health-settings';
+import { isVertexAIEndpoint, normalizeOllamaEndpoint } from './health-settings';
 import {
   executeKubectlToolCall,
   KUBECTL_API_RESOURCES_TOOL,
@@ -26,8 +26,14 @@ const NUM_CTX_TOKENS = 16384;
 const LLM_TIMEOUT_MS = 5 * 60 * 1000;
 const OLLAMA_PROBE_TIMEOUT_MS = 5 * 1000;
 // Bounds on the tool loop so a model that keeps reading cannot run it forever.
-const MAX_TOOL_ROUNDS = 6;
-const MAX_TOOL_CALLS = 12;
+// At the limit the model is told to answer with what it has read. Gemini looks
+// at many resources at once for a broad question and has room for the results.
+const OLLAMA_TOOL_LIMITS = { rounds: 6, calls: 12 };
+const VERTEX_AI_TOOL_LIMITS = { rounds: 10, calls: 40 };
+const TOOL_LIMIT_RESULT = 'Not executed: the tool call limit of this answer is reached.';
+const TOOL_LIMIT_PROMPT =
+  'The tool call limit of this answer is reached and no more tools are available. ' +
+  'Answer the question now with the results you already have, and say what you could not check.';
 
 // §6.3 system prompt. The answer language is English for every question
 // (decided 2026-12-14); the refusal sentence is quoted in the same language the
@@ -40,6 +46,8 @@ const SYSTEM_PROMPT =
   'and optionally container, tailLines, sinceSeconds and grep. ' +
   'Use kubectl_api_resources to list the cluster API resources and CRD names when you do not know the resource name to pass to kubectl_get. ' +
   'Only read clusters listed in the digest. ' +
+  'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
+  'and answer as soon as you have enough. ' +
   'When neither gives a basis, say "I cannot determine from the detected errors". ' +
   'Cite errors with their E<id>. Answer in English.';
 
@@ -52,6 +60,8 @@ export type OllamaToolCall = {
     name?: string;
     arguments?: string;
   };
+  /** Gemini's thought signature; Gemini refuses the next round without it */
+  extra_content?: unknown;
 };
 
 export type OllamaChatMessage = {
@@ -84,6 +94,8 @@ export type ChatMessage = {
   stage?: string | null;
   meta?: ChatAnswerMeta | null;
   error?: string | null;
+  /** Why it failed, in the words of the failure; shown under the error */
+  errorDetail?: string | null;
 };
 
 // The conversation and the active answer requests, at module scope. The Liz
@@ -92,7 +104,7 @@ export type ChatMessage = {
 // browser's own copy — it survives page changes inside the SPA and goes away
 // with a reload or logout, which is the privacy line: nothing is written to
 // storage, nothing leaves the browser except the question/history/digest sent
-// to the Ollama endpoint.
+// to the configured endpoint (which is Google's when Vertex AI is chosen).
 export const conversation: ChatMessage[] = [];
 
 // The abort controllers of the answers currently streaming; Reset aborts them.
@@ -468,20 +480,48 @@ type StreamedToolCall = {
     name: string;
     arguments: string;
   };
+  extra_content?: unknown;
 };
 
-function addToolCallDelta(calls: Map<number, StreamedToolCall>, raw: any, fallbackIndex: number): void {
+// The calls of one response in order of arrival, with the index each came under.
+type StreamedToolCalls = { index: number; call: StreamedToolCall }[];
+
+function isCompleteJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Whether raw begins a call of its own rather than continuing `call`. Gemini
+// sends each parallel call whole, and may leave out its index or its id, so
+// they can all look like more of the first one.
+function startsNewCall(call: StreamedToolCall, raw: any): boolean {
+  if (call.id && typeof raw.id === 'string' && raw.id) {
+    return raw.id !== call.id;
+  }
+
+  return !!raw.function?.name && !!call.function.name && isCompleteJson(call.function.arguments);
+}
+
+function addToolCallDelta(calls: StreamedToolCalls, raw: any, fallbackIndex: number): void {
   if (!raw || typeof raw !== 'object') {
     return;
   }
   const rawIndex = raw.index;
   const index =
     typeof rawIndex === 'number' && Number.isFinite(rawIndex) && rawIndex >= 0 ? Math.floor(rawIndex) : fallbackIndex;
-  let call = calls.get(index);
+  let call = calls.filter((c) => c.index === index).pop()?.call;
 
-  if (!call) {
+  if (!call || startsNewCall(call, raw)) {
     call = { id: '', type: 'function', function: { name: '', arguments: '' } };
-    calls.set(index, call);
+    calls.push({ index, call });
+  }
+  if (raw.extra_content) {
+    call.extra_content = raw.extra_content;
   }
   if (typeof raw.id === 'string' && raw.id) {
     call.id = raw.id;
@@ -503,22 +543,13 @@ function addToolCallDelta(calls: Map<number, StreamedToolCall>, raw: any, fallba
   }
 }
 
-function collectToolCallList(calls: Map<number, StreamedToolCall>, list: any[]): void {
+function collectToolCallList(calls: StreamedToolCalls, list: any[]): void {
   list.forEach((raw: any, position: number) => addToolCallDelta(calls, raw, position));
 }
 
-function streamedToolCalls(calls: Map<number, StreamedToolCall>): StreamedToolCall[] {
-  const out: StreamedToolCall[] = [];
-
-  for (const index of [...calls.keys()].sort((a, b) => a - b)) {
-    const call = calls.get(index);
-
-    if (call) {
-      out.push(call);
-    }
-  }
-
-  return out;
+function streamedToolCalls(calls: StreamedToolCalls): StreamedToolCall[] {
+  // The sort is stable, so calls under one index stay in order of arrival.
+  return [...calls].sort((a, b) => a.index - b.index).map((c) => c.call);
 }
 
 // streamChatAnswer streams Ollama /v1/chat/completions responses through the
@@ -526,7 +557,7 @@ function streamedToolCalls(calls: Map<number, StreamedToolCall>): StreamedToolCa
 // when the model returns tool_calls, each kubectl_get, kubectl_logs or
 // kubectl_api_resources call is executed (only against allowedClusterIds), the
 // results are appended as tool messages, and the completion is requested again
-// until a final answer streams. It returns
+// until a final answer streams or the tool limits ask for one. It returns
 // the finish_reason of the final response (or stop when the endpoint closes
 // without one) and throws a ChatError with the §5.3 code on failure or timeout.
 export async function streamChatAnswer(
@@ -556,9 +587,16 @@ export async function streamChatAnswer(
     const messages = request.messages.slice();
     let toolRound = 0;
     let toolCallCount = 0;
+    let limitReached = false;
+    const limits = isVertexAIEndpoint(endpointSetting) ? VERTEX_AI_TOOL_LIMITS : OLLAMA_TOOL_LIMITS;
 
     while (true) {
       const body: OllamaChatRequest = { ...request, messages };
+
+      if (limitReached) {
+        // tool_choice 'none' is not enough: Gemini called tools regardless
+        delete body.tools;
+      }
       let response: Response;
 
       try {
@@ -595,7 +633,7 @@ export async function streamChatAnswer(
       let finish = '';
       let done = false;
       let content = '';
-      const calls = new Map<number, StreamedToolCall>();
+      const calls: StreamedToolCalls = [];
 
       const processLine = (rawLine: string) => {
         const line = rawLine.replace(/\r$/, '');
@@ -619,8 +657,8 @@ export async function streamChatAnswer(
         } catch (err: any) {
           throw new ChatError('internal', `the LLM stream carries unreadable JSON: ${err?.message || String(err)}`);
         }
-        if (typeof chunk?.error === 'string' && chunk.error) {
-          throw new ChatError('internal', `the LLM endpoint: ${chunk.error}`);
+        if (chunk?.error) {
+          throw new ChatError('internal', `the LLM endpoint: ${chunk.error.message || JSON.stringify(chunk.error)}`);
         }
         const choices = Array.isArray(chunk?.choices) ? chunk.choices : [];
 
@@ -698,14 +736,21 @@ export async function streamChatAnswer(
         return finish || 'stop';
       }
 
-      if (toolRound >= MAX_TOOL_ROUNDS) {
-        throw new ChatError('internal', `the model requested tools more than ${MAX_TOOL_ROUNDS} times`);
+      if (limitReached) {
+        // Asked to answer without tools, and it called them again
+        if (content) {
+          return finish || 'stop';
+        }
+        throw new ChatError(
+          'internal',
+          `the model kept requesting tools after the limit of ${limits.rounds} rounds or ${limits.calls} calls`
+        );
       }
-      if (toolCallCount + toolCalls.length > MAX_TOOL_CALLS) {
-        throw new ChatError('internal', `the model requested more than ${MAX_TOOL_CALLS} tool calls`);
-      }
+      const allowedCalls = Math.max(0, limits.calls - toolCallCount);
+
       toolRound++;
       toolCallCount += toolCalls.length;
+      limitReached = toolRound >= limits.rounds || toolCallCount >= limits.calls;
 
       const normalizedToolCalls = toolCalls.map((call, index) => ({
         id: call.id || `call_${toolRound}_${index}`,
@@ -713,7 +758,8 @@ export async function streamChatAnswer(
         function: {
           name: call.function.name,
           arguments: call.function.arguments
-        }
+        },
+        ...(call.extra_content ? { extra_content: call.extra_content } : {})
       }));
 
       messages.push({
@@ -727,7 +773,12 @@ export async function streamChatAnswer(
         arguments: call.function.arguments
       }));
       const results = await Promise.all(
-        toolCallInputs.map((toolCall) => executeKubectlToolCall(toolCall, allowedClusterIds, controller.signal))
+        // Every call needs a result, the ones over the limit as well
+        toolCallInputs.map((toolCall, index) =>
+          index < allowedCalls
+            ? executeKubectlToolCall(toolCall, allowedClusterIds, controller.signal)
+            : TOOL_LIMIT_RESULT
+        )
       );
 
       if (controller.signal.aborted) {
@@ -740,7 +791,15 @@ export async function streamChatAnswer(
           tool_call_id: call.id,
           content: results[index]
         });
+        // The only trace of what the model read when an answer goes wrong
+        console.info(
+          `Liz tool round ${toolRound}: ${call.function.name} ${call.function.arguments} -> ` +
+            (results[index].startsWith('error:') ? results[index] : `${results[index].length} chars`)
+        );
       });
+      if (limitReached) {
+        messages.push({ role: 'user', content: TOOL_LIMIT_PROMPT });
+      }
     }
   } finally {
     clearTimeout(timer);

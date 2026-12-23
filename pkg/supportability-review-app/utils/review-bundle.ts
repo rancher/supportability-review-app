@@ -5,9 +5,10 @@ import { DEFAULT_SONOBUOY_NAMESPACE, type HealthSettings } from './health-settin
 export const BUNDLE_STORE_URL =
   '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-bundle-app-frontend-service:80/proxy/';
 
-// The chat backend, reached the same way. Its remaining API under /v1/ is healthz:
-// digests are built by the Extension from live kubectl reads. Ollama calls are made
-// by the browser through the endpoint's Rancher service proxy path instead.
+// The chat backend, reached the same way. Its API under /v1/ is healthz and, when the
+// chart enables it, the Vertex AI relay (VERTEX_AI_ENDPOINT). Digests are built by the
+// Extension from live kubectl reads, and Ollama is called by the browser through its own
+// Rancher service proxy path.
 export const CHAT_BACKEND_URL =
   '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-chat-backend:80/proxy/v1/';
 
