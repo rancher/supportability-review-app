@@ -123,6 +123,24 @@ export function isValidOllamaProxyEndpointParts(parts: OllamaProxyEndpointParts)
 
 export const DEFAULT_AI_OLLAMA_URL = buildOllamaProxyEndpoint(DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS);
 
+// The Vertex AI relay of the chat backend. It takes the same requests as Ollama
+// and adds the Google credentials in the cluster. Which provider answers follows
+// from the endpoint alone, so there is no second setting to disagree with it.
+export const VERTEX_AI_ENDPOINT = buildOllamaProxyEndpoint({
+  clusterId: 'local',
+  namespace: NAMESPACE,
+  service: 'sr-chat-backend',
+  port: 80
+});
+
+export const PROVIDER_OLLAMA = 'ollama';
+export const PROVIDER_VERTEX_AI = 'vertexAI';
+
+// Whether questions sent to this endpoint leave for Google.
+export function isVertexAIEndpoint(value?: string): boolean {
+  return normalizeOllamaEndpoint(value) === VERTEX_AI_ENDPOINT;
+}
+
 // Trim an endpoint setting and drop trailing slashes so path joins do not
 // double up; an unset value is the default endpoint.
 export function normalizeOllamaEndpoint(value?: string): string {

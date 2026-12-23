@@ -5,7 +5,11 @@ import LabeledSelect from '@shell/components/form/LabeledSelect.vue';
 import {
   DEFAULT_AI_MODEL,
   DEFAULT_OLLAMA_PROXY_ENDPOINT_PARTS,
+  PROVIDER_OLLAMA,
+  PROVIDER_VERTEX_AI,
+  VERTEX_AI_ENDPOINT,
   buildOllamaProxyEndpoint,
+  isVertexAIEndpoint,
   isValidOllamaProxyEndpointParts,
   normalizeOllamaEndpoint,
   parseOllamaProxyEndpoint
@@ -17,6 +21,9 @@ import {
 // the endpoint from the browser. The endpoint is edited as the four parts of a
 // Rancher service-proxy path (cluster, namespace, Service name, port); the
 // chart's sr-chat-ollama-config supplies the default parts.
+// Choosing Vertex AI as the provider stores the chat backend's relay as the
+// endpoint; its model and credentials belong to the chart, so nothing else is
+// edited for it.
 // The keys go through the page's saveHealthSettings, like HealthSettingsPanel does.
 
 // Adds `value` as it is when it is not one of `options`, so a namespace written
@@ -78,7 +85,9 @@ export default {
   emits: ['change', 'close'],
 
   data() {
-    const parsed = parseOllamaProxyEndpoint(this.value.aiOllamaUrl);
+    const isVertexAI = isVertexAIEndpoint(this.value.aiOllamaUrl);
+    // The fields are for Ollama only, so they never start from the relay
+    const parsed = isVertexAI ? null : parseOllamaProxyEndpoint(this.value.aiOllamaUrl);
     const parts = parsed || this.defaultEndpointParts;
     // `local` is the chart's local fallback, not a downstream cluster: the fields
     // cannot edit it as a downstream endpoint, so it starts as no cluster selected
@@ -91,6 +100,9 @@ export default {
     const modelSelection = reportedModels && reportedModels.includes(configuredAiModel) ? configuredAiModel : '';
 
     return {
+      provider: isVertexAI ? PROVIDER_VERTEX_AI : PROVIDER_OLLAMA,
+      // What switching back to Ollama restores; empty is the chart's default
+      ollamaUrl: isVertexAI ? '' : String(this.value.aiOllamaUrl ?? ''),
       clusterId,
       namespace: parts.namespace,
       service: parts.service,
@@ -112,6 +124,17 @@ export default {
     // A change waiting for SAVE_DELAY_MS is shown as saving as well
     status() {
       return this.timer ? 'saving' : this.saveStatus;
+    },
+
+    isVertexAI() {
+      return this.provider === PROVIDER_VERTEX_AI;
+    },
+
+    providerOptions() {
+      return [
+        { label: this.t('sr.liz.settings.providerOllama'), value: PROVIDER_OLLAMA },
+        { label: this.t('sr.liz.settings.providerVertexAI'), value: PROVIDER_VERTEX_AI }
+      ];
     },
 
     // The endpoint's models only; unlike namespaces, the configured/default model
@@ -193,6 +216,13 @@ export default {
   },
 
   watch: {
+    provider() {
+      // Keep a field edit that was still waiting to be saved
+      if (this.isVertexAI && this.dirty.aiOllamaUrl && this.isValidFields) {
+        this.ollamaUrl = this.ollamaEndpoint;
+      }
+      this.changed('provider');
+    },
     clusterId() {
       this.changed('aiOllamaUrl');
       this.loadNamespaces(this.clusterId);
@@ -269,8 +299,14 @@ export default {
     changes() {
       const out = {};
 
-      if (this.dirty.aiOllamaUrl && this.isValidFields) {
+      if (this.isVertexAI) {
+        if (this.dirty.provider) {
+          out.aiOllamaUrl = VERTEX_AI_ENDPOINT;
+        }
+      } else if (this.dirty.aiOllamaUrl && this.isValidFields) {
         out.aiOllamaUrl = this.ollamaEndpoint;
+      } else if (this.dirty.provider) {
+        out.aiOllamaUrl = this.ollamaUrl;
       }
       if (this.dirty.aiModel) {
         out.aiModel = this.aiModel.trim();
@@ -294,6 +330,9 @@ export default {
       clearTimeout(this.timer);
       this.timer = null;
       this.dirty = {};
+      if (!this.isVertexAI && changes.aiOllamaUrl) {
+        this.ollamaUrl = changes.aiOllamaUrl;
+      }
       this.$emit('change', changes);
     },
 
@@ -367,85 +406,102 @@ export default {
 
     <div class="field">
       <LabeledSelect
-        v-model:value="clusterId"
-        :options="clusterOptions"
-        :label="t('sr.liz.settings.cluster')"
-        :placeholder="defaultClusterLabel"
-        :searchable="true"
-        data-testid="sr-liz-settings-cluster" />
-      <div class="hint">{{ t('sr.liz.settings.clusterHint') }}</div>
+        v-model:value="provider"
+        :options="providerOptions"
+        :label="t('sr.liz.settings.provider')"
+        data-testid="sr-liz-settings-provider" />
+      <div class="hint">{{ t('sr.liz.settings.providerHint') }}</div>
+      <Banner v-if="isVertexAI" color="warning" data-testid="sr-liz-settings-vertex-warning">
+        {{ t('sr.liz.settings.vertexAIWarning') }}
+      </Banner>
     </div>
 
-    <div class="field">
-      <LabeledSelect
-        v-model:value="namespace"
-        :options="namespaceOptions"
-        :loading="namespaceLoading"
-        :taggable="true"
-        :searchable="true"
-        :label="t('sr.liz.settings.namespace')"
-        :placeholder="defaultEndpointParts.namespace"
-        data-testid="sr-liz-settings-namespace" />
-      <div v-if="namespaceError" class="hint text-error">
-        {{ t('sr.liz.settings.namespacesLoadFailed', { error: namespaceError }, true) }}
+    <template v-if="!isVertexAI">
+      <div class="field">
+        <LabeledSelect
+          v-model:value="clusterId"
+          :options="clusterOptions"
+          :label="t('sr.liz.settings.cluster')"
+          :placeholder="defaultClusterLabel"
+          :searchable="true"
+          data-testid="sr-liz-settings-cluster" />
+        <div class="hint">{{ t('sr.liz.settings.clusterHint') }}</div>
       </div>
-      <div v-else class="hint">{{ t('sr.liz.settings.namespaceHint') }}</div>
-    </div>
 
-    <div class="field">
-      <LabeledInput
-        v-model:value="service"
-        :maxlength="63"
-        :label="t('sr.liz.settings.service')"
-        :placeholder="defaultEndpointParts.service"
-        data-testid="sr-liz-settings-service" />
-      <div class="hint">{{ t('sr.liz.settings.serviceHint') }}</div>
-    </div>
+      <div class="field">
+        <LabeledSelect
+          v-model:value="namespace"
+          :options="namespaceOptions"
+          :loading="namespaceLoading"
+          :taggable="true"
+          :searchable="true"
+          :label="t('sr.liz.settings.namespace')"
+          :placeholder="defaultEndpointParts.namespace"
+          data-testid="sr-liz-settings-namespace" />
+        <div v-if="namespaceError" class="hint text-error">
+          {{ t('sr.liz.settings.namespacesLoadFailed', { error: namespaceError }, true) }}
+        </div>
+        <div v-else class="hint">{{ t('sr.liz.settings.namespaceHint') }}</div>
+      </div>
 
-    <div class="field">
-      <LabeledInput
-        v-model:value.number="port"
-        type="number"
-        :min="1"
-        :max="65535"
-        :label="t('sr.liz.settings.port')"
-        :placeholder="String(defaultEndpointParts.port)"
-        data-testid="sr-liz-settings-port" />
-      <div class="hint">{{ t('sr.liz.settings.portHint') }}</div>
-    </div>
+      <div class="field">
+        <LabeledInput
+          v-model:value="service"
+          :maxlength="63"
+          :label="t('sr.liz.settings.service')"
+          :placeholder="defaultEndpointParts.service"
+          data-testid="sr-liz-settings-service" />
+        <div class="hint">{{ t('sr.liz.settings.serviceHint') }}</div>
+      </div>
 
-    <div class="field">
-      <Banner v-if="legacyExternalEndpoint" color="warning" data-testid="sr-liz-settings-legacy-warning">
-        {{ t('sr.liz.settings.legacyExternalWarning', { endpoint: value.aiOllamaUrl }, true) }}
-      </Banner>
-      <Banner v-if="!isValidFields" color="error" data-testid="sr-liz-settings-endpoint-invalid">
-        {{ t('sr.liz.settings.endpointInvalid') }}
-      </Banner>
-      <Banner v-if="isValidFields && !isDefaultEndpoint" color="warning" data-testid="sr-liz-settings-external-warning">
-        {{ t('sr.liz.egress.externalWarning', { endpoint: ollamaEndpoint }, true) }}
-      </Banner>
-    </div>
+      <div class="field">
+        <LabeledInput
+          v-model:value.number="port"
+          type="number"
+          :min="1"
+          :max="65535"
+          :label="t('sr.liz.settings.port')"
+          :placeholder="String(defaultEndpointParts.port)"
+          data-testid="sr-liz-settings-port" />
+        <div class="hint">{{ t('sr.liz.settings.portHint') }}</div>
+      </div>
 
-    <div class="field">
-      <LabeledSelect
-        v-if="models"
-        v-model:value="modelSelection"
-        :options="modelOptions"
-        :reduce="modelOptionValue"
-        :taggable="true"
-        :searchable="true"
-        :label="t('sr.liz.settings.model')"
-        :placeholder="t('sr.liz.settings.modelPlaceholder')"
-        data-testid="sr-liz-settings-model" />
-      <LabeledInput
-        v-else
-        v-model:value="aiModel"
-        :maxlength="128"
-        :label="t('sr.liz.settings.model')"
-        :placeholder="$options.DEFAULT_AI_MODEL"
-        data-testid="sr-liz-settings-model" />
-      <div class="hint">{{ models ? t('sr.liz.settings.modelHintListed') : t('sr.liz.settings.modelHint') }}</div>
-    </div>
+      <div class="field">
+        <Banner v-if="legacyExternalEndpoint" color="warning" data-testid="sr-liz-settings-legacy-warning">
+          {{ t('sr.liz.settings.legacyExternalWarning', { endpoint: value.aiOllamaUrl }, true) }}
+        </Banner>
+        <Banner v-if="!isValidFields" color="error" data-testid="sr-liz-settings-endpoint-invalid">
+          {{ t('sr.liz.settings.endpointInvalid') }}
+        </Banner>
+        <Banner
+          v-if="isValidFields && !isDefaultEndpoint"
+          color="warning"
+          data-testid="sr-liz-settings-external-warning">
+          {{ t('sr.liz.egress.externalWarning', { endpoint: ollamaEndpoint }, true) }}
+        </Banner>
+      </div>
+
+      <div class="field">
+        <LabeledSelect
+          v-if="models"
+          v-model:value="modelSelection"
+          :options="modelOptions"
+          :reduce="modelOptionValue"
+          :taggable="true"
+          :searchable="true"
+          :label="t('sr.liz.settings.model')"
+          :placeholder="t('sr.liz.settings.modelPlaceholder')"
+          data-testid="sr-liz-settings-model" />
+        <LabeledInput
+          v-else
+          v-model:value="aiModel"
+          :maxlength="128"
+          :label="t('sr.liz.settings.model')"
+          :placeholder="$options.DEFAULT_AI_MODEL"
+          data-testid="sr-liz-settings-model" />
+        <div class="hint">{{ models ? t('sr.liz.settings.modelHintListed') : t('sr.liz.settings.modelHint') }}</div>
+      </div>
+    </template>
 
     <Banner v-if="status === 'error'" color="error">
       {{ t('sr.liz.settings.saveFailed', { error: saveError || '' }, true) }}
