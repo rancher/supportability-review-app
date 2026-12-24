@@ -37,6 +37,8 @@ export type KubectlLogsArgs = {
   tailLines?: number;
   /** Only return logs newer than this many seconds */
   sinceSeconds?: number;
+  /** Read the previous, terminated instance of the container */
+  previous?: boolean;
   /** Regular expression applied to the formatted lines */
   grep?: string;
 };
@@ -764,6 +766,40 @@ export function truncate(text: string, limit = MAX_OUTPUT_CHARS): string {
   return `${text.slice(0, limit)}\n... [truncated: ${omitted} characters omitted]`;
 }
 
+// Logs keep their end: the newest lines are the ones that explain a failure.
+export function truncateStart(text: string, limit = MAX_OUTPUT_CHARS): string {
+  if (text.length <= limit) {
+    return text;
+  }
+  let start = text.length - limit;
+  const lineEnd = text.indexOf('\n', start - 1);
+
+  // Start at a whole line, unless the kept part is one long line
+  if (lineEnd >= 0 && lineEnd < text.length - 1) {
+    start = lineEnd + 1;
+  }
+
+  return `[truncated: ${start} earlier characters omitted] ...\n${text.slice(start)}`;
+}
+
+// Says that a list stopped at the limit, so a partial list is not taken for the
+// whole one. Empty when the list is complete.
+export function partialListNotice(data: any, grepped = false): string {
+  const metadata = data?.metadata;
+
+  if (!metadata?.continue) {
+    return '';
+  }
+  // The API server leaves the count out when a selector is used
+  const remaining = typeof metadata.remainingItemCount === 'number' ? `${metadata.remainingItemCount} more` : 'more';
+
+  return (
+    `\n... [partial list: ${remaining} items exist beyond the limit` +
+    `${grepped ? ' and were not searched by grep' : ''}; ` +
+    'narrow with namespace, labelSelector or fieldSelector, or raise limit]'
+  );
+}
+
 function grepLines(text: string, pattern: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const worker = new GrepWorker();
@@ -840,7 +876,8 @@ export async function kubectlGet(
       text = await grepLines(text, args.grep);
     }
 
-    return truncate(text);
+    // After grep and truncate, which would drop it
+    return truncate(text) + partialListNotice(data, !!args.grep);
   } catch (err: any) {
     return toolErrorText(err);
   }
@@ -878,6 +915,9 @@ export async function kubectlLogs(clusterId: string, args: KubectlLogsArgs, sign
     if (sinceSeconds !== undefined) {
       query.set('sinceSeconds', String(sinceSeconds));
     }
+    if (args.previous) {
+      query.set('previous', 'true');
+    }
     const url =
       `/k8s/clusters/${encodeURIComponent(id)}/api/v1/namespaces/${encodeURIComponent(namespace)}` +
       `/pods/${encodeURIComponent(pod)}/log?${query.toString()}`;
@@ -904,7 +944,7 @@ export async function kubectlLogs(clusterId: string, args: KubectlLogsArgs, sign
       text = await grepLines(text, args.grep);
     }
 
-    return truncate(text);
+    return truncateStart(text);
   } catch (err: any) {
     return toolErrorText(err);
   }
