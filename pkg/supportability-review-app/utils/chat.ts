@@ -39,7 +39,8 @@ const SYSTEM_PROMPT =
   'Use kubectl_get to read live cluster resources when the digest does not answer the question, ' +
   'for example to count pods. Pass the cluster id from the digest clusters list (the id field, not the display name). ' +
   'Use kubectl_logs to read logs of a pod when diagnosing a failing workload; specify namespace and pod, ' +
-  'and optionally container, tailLines, sinceSeconds and grep. ' +
+  'and optionally container, tailLines, sinceSeconds, previous and grep. ' +
+  'For a container that restarted or is in CrashLoopBackOff, read its previous log. ' +
   'Use kubectl_api_resources to list the cluster API resources and CRD names when you do not know the resource name to pass to kubectl_get. ' +
   'Only read clusters listed in the digest. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +

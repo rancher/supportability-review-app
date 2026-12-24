@@ -20,7 +20,8 @@ export const KUBECTL_GET_TOOL = {
       'or a table with the default columns. Secret values are refused. ' +
       'ConfigMaps can be listed as a table; the contents of one need output yaml with namespace and name, ' +
       'and the user is asked to allow each one, so read only those the question needs. ' +
-      'Use namespace, labelSelector, fieldSelector, limit and grep to narrow large lists.',
+      'Use namespace, labelSelector, fieldSelector, limit and grep to narrow large lists. ' +
+      'A result that ends with "partial list" is incomplete: do not count from it or conclude that something is absent.',
     parameters: {
       type: 'object',
       properties: {
@@ -79,6 +80,7 @@ export const KUBECTL_LOGS_TOOL = {
     description:
       'Read the logs of one pod in a Rancher-managed cluster through the Rancher proxy. ' +
       'Specify namespace and pod; use container when the pod has more than one container. ' +
+      'Set previous to read the log from before the last restart, for example when a container is in CrashLoopBackOff. ' +
       'Use tailLines, sinceSeconds and grep to narrow the returned log text.',
     parameters: {
       type: 'object',
@@ -111,6 +113,11 @@ export const KUBECTL_LOGS_TOOL = {
           type: 'integer',
           minimum: 1,
           description: 'Return only logs newer than this many seconds relative to now.'
+        },
+        previous: {
+          type: 'boolean',
+          description:
+            'Read the previous, terminated instance of the container instead of the running one; default false. Fails when the container has not restarted.'
         },
         grep: {
           type: 'string',
@@ -274,6 +281,7 @@ export async function executeKubectlToolCall(
           container: optionalTrimmedString(args, 'container'),
           tailLines: optionalNumber(args, 'tailLines'),
           sinceSeconds: optionalNumber(args, 'sinceSeconds'),
+          previous: args.previous === true,
           grep: optionalString(args, 'grep')
         },
         signal
