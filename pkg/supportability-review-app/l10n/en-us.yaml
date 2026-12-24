@@ -418,7 +418,7 @@ sr:
     noNotificationCenter: Rancher versions before 2.12 have no Notification Center, so progress is only shown on this page. Keep this page open until the download finishes.
   liz:
     title: Liz
-    subtitle: AI Assistant • Liz API with Google Vertex AI (Data Is Sent Outside)
+    subtitle: AI Assistant • Liz API (Data Is Sent Outside)
     reset: Reset Chat
     resetTooltip: Clear this conversation and start over
     intro: Ask Liz about your cluster. Above is the evidence digest that will be sent along with the question.
@@ -437,7 +437,7 @@ sr:
       saved: Saved
     send: Send
     input:
-      placeholder: Ask Liz a question (sent to the Liz API and Google Vertex AI)...
+      placeholder: Ask Liz a question (sent to the Liz API)...
     answer:
       queued: Thinking…
       empty: '(no answer text)'
@@ -457,7 +457,7 @@ sr:
       truncated: Some earlier turns were dropped to keep the history within its limits.
     approval:
       title: 'Liz wants to read the contents of this {kind}:'
-      note: If you allow it, the contents are sent to the Liz API and Google Vertex AI. Check that they hold no passwords or tokens. Your choice applies to this answer only.
+      note: If you allow it, the contents are sent to the Liz API and the external AI service behind it. Check that they hold no passwords or tokens. Your choice applies to this answer only.
       contents: Show Contents
       allow: Allow
       decline: Deny
@@ -472,7 +472,7 @@ sr:
       store: The bundle store cannot be reached
       notConfigured: The Liz API is not configured. Set it in Settings
       relay: The Liz API relay does not answer. The operator may need an update
-    egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs and the ConfigMaps you allow, are sent to the Liz API, which passes them on to Google Vertex AI.'
+    egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs and the ConfigMaps you allow, are sent to the Liz API, which passes them on to an external AI service.'
     digest:
       title: Evidence for answers
       generated: 'Generated { when }'

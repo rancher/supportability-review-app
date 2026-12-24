@@ -111,7 +111,7 @@ export type ChatMessage = {
 // browser's own copy — it survives page changes inside the SPA and goes away
 // with a reload or logout, which is the privacy line: nothing is written to
 // storage, nothing leaves the browser except the question/history/digest sent
-// to the Liz API, and from there to Google Vertex AI, through the relay of the
+// to the Liz API, and from there to the AI service behind it, through the relay of the
 // chat backend.
 export const conversation: ChatMessage[] = [];
 
