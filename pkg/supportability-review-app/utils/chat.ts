@@ -47,6 +47,8 @@ const SYSTEM_PROMPT =
   'eom (end of maintenance) and eol (end of life) in the digest are the support dates of the Kubernetes version of a cluster ' +
   'and of the Rancher version; generatedAt is the current time. Take these dates only from the digest, not from memory: ' +
   'a missing date is unknown. ' +
+  'rancherSupport says whether the running Rancher version supports the Kubernetes version and the node operating systems ' +
+  'of a cluster; "unknown" means it could not be judged, not that it is supported. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
   'answer without it and say that you could not check it. ' +
   'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
@@ -195,6 +197,8 @@ export function trimHistory(turns: ChatHistoryTurn[]): { history: ChatHistoryTur
   return { history: kept, truncated };
 }
 
+export type SupportState = 'supported' | 'unsupported' | 'unknown';
+
 export type ChatDigestCluster = {
   id: string;
   /** Display name shown to the user; answers refer to clusters by name, tools take the id */
@@ -206,6 +210,13 @@ export type ChatDigestCluster = {
   eom?: string;
   /** End of life of the Kubernetes version as `YYYY-MM-DD`; absent when unknown */
   eol?: string;
+  /** Whether the running Rancher release supports what the cluster runs */
+  rancherSupport: {
+    kubernetes: SupportState;
+    /** The Kubernetes versions it supports, i.e. `1.33 to 1.35`; absent when unknown */
+    kubernetesRange?: string;
+    nodeOs: SupportState;
+  };
 };
 
 // The Rancher release that manages the clusters, with the same dates

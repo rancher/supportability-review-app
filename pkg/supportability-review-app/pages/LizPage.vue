@@ -21,7 +21,7 @@ import {
   trimHistory
 } from '../utils/chat';
 import { fetchHelperData } from '../utils/helper-data';
-import { buildKubectlDigest } from '../utils/kubectl-digest';
+import { buildKubectlDigest, DIGEST_HELPER_DATA } from '../utils/kubectl-digest';
 import { rancherVersion } from '../utils/upgrade-warnings';
 
 // The names of the user's date and time format preferences, as on the Engine page
@@ -154,7 +154,8 @@ export default {
       return ids.map((id) => ({
         id,
         name: byId[id]?.nameDisplay || id,
-        k8sVersion: byId[id]?.kubernetesVersionRaw || byId[id]?.kubernetesVersion || ''
+        k8sVersion: byId[id]?.kubernetesVersionRaw || byId[id]?.kubernetesVersion || '',
+        provider: byId[id]?.status?.provider || ''
       }));
     },
 
@@ -251,17 +252,21 @@ export default {
   },
 
   methods: {
-    // The EOM/EOL dates and Rancher version the lifecycle rules judge by. A
-    // failure is handed to the digest, which reports it and is built anyway.
-    async digestLifecycleInput() {
-      const input = { rancherVersion: rancherVersion(this.$store.getters) };
+    // The Rancher version and helper data the lifecycle and support rules judge
+    // by. A failure is handed to the digest, which reports it and is built anyway.
+    async digestReferenceInput() {
+      const input = { rancherVersion: rancherVersion(this.$store.getters), data: {}, errors: {} };
 
-      try {
-        input.eomEol = await fetchHelperData(this.$store.dispatch, 'eom-eol');
-      } catch (err) {
-        console.warn('Failed to read the EOM/EOL dates:', err);
-        input.error = err?.message || err?._statusText || String(err);
-      }
+      await Promise.all(
+        DIGEST_HELPER_DATA.map(async (name) => {
+          try {
+            input.data[name] = await fetchHelperData(this.$store.dispatch, name);
+          } catch (err) {
+            console.warn(`Failed to read ${name}:`, err);
+            input.errors[name] = err?.message || err?._statusText || String(err);
+          }
+        })
+      );
 
       return input;
     },
@@ -273,7 +278,7 @@ export default {
       this.digestError = null;
 
       try {
-        const digest = await buildKubectlDigest(this.digestClusterInputs, await this.digestLifecycleInput());
+        const digest = await buildKubectlDigest(this.digestClusterInputs, await this.digestReferenceInput());
 
         if (request === this.digestRequest) {
           this.digest = digest;

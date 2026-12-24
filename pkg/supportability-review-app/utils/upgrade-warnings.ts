@@ -6,6 +6,7 @@ import { providerFor } from './k8s-lifecycle';
 import { mgmtClusterIdFor } from './cert-expiry';
 import { SUPPORTABILITY_REVIEW_STORE } from '../config/types';
 import { helperData, OsMatrix } from './helper-data';
+import { checkNodeOs, OS_PROVIDER_LABELS } from './os-support';
 
 // Operating systems each Rancher patch release supports, per provider, i.e.
 // `{ rke2: { '2.14.5': { Ubuntu: ['24.04', '22.04'], ... } } }`
@@ -18,9 +19,6 @@ export function osMatrices(getters: any): OsMatrices {
     k3s: helperData(getters, 'k3s-rancher-os-matrix')
   };
 }
-
-// How the providers are spelled in the warnings
-const PROVIDER_LABELS: Record<string, string> = { rke2: 'RKE2', k3s: 'K3s' };
 
 export type UpgradeWarning = {
   title: string;
@@ -101,42 +99,6 @@ export async function fetchClusterNodes(dispatch: any, clusterId: string): Promi
   return nodes;
 }
 
-// How a release is read out of `status.nodeInfo.osImage` per OS the matrix keys,
-// i.e. `Ubuntu 24.04.2 LTS` -> `24.04`, `Amazon Linux 2023.12.20260928` -> `2023`.
-// An OS named here but missing from the matrix is not supported at all, i.e.
-// openSUSE Leap Micro. Sorted by name; the patterns are anchored, so they can be
-// read in any order.
-const OS_PATTERNS: { name: string; pattern: RegExp }[] = [
-  { name: 'Amazon Linux', pattern: /^Amazon Linux (\d+)/ },
-  { name: 'OpenSUSE Leap', pattern: /^openSUSE Leap (\d+\.\d+)/ },
-  { name: 'openSUSE Leap Micro', pattern: /^openSUSE Leap Micro (\d+\.\d+)/ },
-  { name: 'Oracle Linux', pattern: /^Oracle Linux Server (\d+\.\d+)/ },
-  // RHEL 7 reports `Red Hat Enterprise Linux Server 7.9 (Maipo)`, later releases
-  // drop the `Server`
-  { name: 'RHEL', pattern: /^Red Hat Enterprise Linux (?:Server )?(\d+\.\d+)/ },
-  { name: 'Rocky Linux', pattern: /^Rocky Linux (\d+\.\d+)/ },
-  // Renamed along the way: `SUSE Linux Enterprise Micro 5.5` became `SUSE Linux Micro 6.1`
-  { name: 'SLE Micro', pattern: /^SUSE Linux (?:Enterprise )?Micro (\d+\.\d+)/ },
-  // SLES 15 reports its service pack, i.e. `SUSE Linux Enterprise Server 15 SP6`,
-  // which is how the matrix spells it too
-  { name: 'SLES', pattern: /^SUSE Linux Enterprise Server (\d+\.\d+|\d+ SP\d+)/ },
-  { name: 'Ubuntu', pattern: /^Ubuntu (\d+\.\d+)/ }
-];
-
-// Name and release of an OS the matrix knows about, i.e. `Ubuntu 24.04.2 LTS`
-// -> `{ name: 'Ubuntu', release: '24.04' }`.
-function osRelease(osImage?: string): { name: string; release: string } | undefined {
-  for (const { name, pattern } of OS_PATTERNS) {
-    const parsed = (osImage || '').match(pattern);
-
-    if (parsed) {
-      return { name, release: parsed[1] };
-    }
-  }
-
-  return undefined;
-}
-
 // Newest patch release of a Rancher minor version, i.e. `2.14` -> `2.14.5`. SUSE
 // recommends upgrading to the newest release, so that is what the nodes have to
 // be supported by.
@@ -160,31 +122,15 @@ function osWarnings(nodes: any[], provider: string, rancherTo: string, matrices:
     return [];
   }
 
-  // One entry per unsupported OS release, i.e. `{ 'Ubuntu 20.04': { name: 'Ubuntu',
-  // release: '20.04', nodeNames: ['node-1', 'node-2'] } }`
-  const unsupported: Record<string, { name: string; release: string; nodeNames: string[] }> = {};
-
-  nodes.forEach((node) => {
-    const os = osRelease(node.status?.nodeInfo?.osImage);
-
-    if (!os || supported[os.name]?.includes(os.release)) {
-      return;
-    }
-
-    const key = `${os.name} ${os.release}`;
-    const seen = unsupported[key] || { ...os, nodeNames: [] };
-
-    unsupported[key] = { ...seen, nodeNames: [...seen.nodeNames, node.metadata?.name] };
-  });
-
-  return Object.entries(unsupported).map(([os, { name, nodeNames }]) => {
+  return checkNodeOs(nodes, supported).unsupported.map(({ name, release, nodeNames }) => {
+    const os = `${name} ${release}`;
     const releases = supported[name];
     const supports = releases
       ? `Rancher ${rancherVersion} supports ${name} ${releases.join(', ')}.`
       : `Rancher ${rancherVersion} does not support ${name} at all.`;
 
     return {
-      title: `${os} is not supported by Rancher ${rancherVersion} with ${PROVIDER_LABELS[provider]}`,
+      title: `${os} is not supported by Rancher ${rancherVersion} with ${OS_PROVIDER_LABELS[provider]}`,
       description: `${nodeNames.join(', ')} ${nodeNames.length === 1 ? 'runs' : 'run'} ${os}. ${supports} Upgrade the operating system of those nodes before upgrading Rancher to ${rancherTo}.`,
       url: supportMatrixUrl(rancherVersion)
     };
