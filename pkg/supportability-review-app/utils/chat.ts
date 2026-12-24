@@ -3,6 +3,7 @@
 // asks the Liz API through the relay of the chat backend, which holds the API
 // key. The browser reaches the relay through the Rancher service proxy.
 
+import { KubectlApprovalRequest, KubectlApprover } from './kubectl';
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
 import {
   executeKubectlToolCall,
@@ -42,6 +43,8 @@ const SYSTEM_PROMPT =
   'and optionally container, tailLines, sinceSeconds and grep. ' +
   'Use kubectl_api_resources to list the cluster API resources and CRD names when you do not know the resource name to pass to kubectl_get. ' +
   'Only read clusters listed in the digest. ' +
+  'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
+  'answer without it and say that you could not check it. ' +
   'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
   'and answer as soon as you have enough. ' +
   'When neither gives a basis, say "I cannot determine from the detected errors". ' +
@@ -79,6 +82,13 @@ export type LlmChatRequest = {
 /** The tools the Liz chat attaches to LlmChatRequest.tools */
 export const CHAT_TOOLS = [KUBECTL_GET_TOOL, KUBECTL_LOGS_TOOL, KUBECTL_API_RESOURCES_TOOL];
 
+/** A read that waits for the user, shown under the answer that asked for it */
+export type PendingApproval = KubectlApprovalRequest & {
+  id: string;
+  // eslint-disable-next-line no-unused-vars
+  decide: (allowed: boolean) => void;
+};
+
 // A conversation message as the Liz page keeps it. While an answer streams, the
 // assistant message carries its state: the last stage, the meta once it has
 // arrived, and an error code or null.
@@ -91,6 +101,7 @@ export type ChatMessage = {
   error?: string | null;
   /** Why it failed, in the words of the failure; shown under the error */
   errorDetail?: string | null;
+  approvals?: PendingApproval[];
 };
 
 // The conversation and the active answer requests, at module scope. The Liz
@@ -560,6 +571,52 @@ function streamedToolCalls(calls: StreamedToolCalls): StreamedToolCall[] {
   return [...calls].sort((a, b) => a.index - b.index).map((c) => c.call);
 }
 
+// The approver of one answer: it puts each request into message.approvals and
+// waits for the page to call decide. Reads of the same object within the answer
+// share one decision; the next question asks again. An abort rejects the wait.
+export function createApprover(message: ChatMessage, signal: AbortSignal): KubectlApprover {
+  const decisions = new Map<string, Promise<boolean>>();
+
+  return (request) => {
+    const id = [request.clusterId, request.kind, request.namespace, request.name].join('/');
+    let decision = decisions.get(id);
+
+    if (!decision) {
+      decision = new Promise<boolean>((resolve, reject) => {
+        const close = () => {
+          signal.removeEventListener('abort', onAbort);
+          message.approvals = (message.approvals || []).filter((approval) => approval.id !== id);
+        };
+        const onAbort = () => {
+          close();
+          reject(new ChatError('cancelled', 'reset'));
+        };
+
+        if (signal.aborted) {
+          onAbort();
+
+          return;
+        }
+        signal.addEventListener('abort', onAbort);
+        message.approvals = [
+          ...(message.approvals || []),
+          {
+            ...request,
+            id,
+            decide: (allowed) => {
+              close();
+              resolve(allowed);
+            }
+          }
+        ];
+      });
+      decisions.set(id, decision);
+    }
+
+    return decision;
+  };
+}
+
 // streamChatAnswer streams the chat/completions responses of the relay through
 // the browser fetch and relays each content delta to onDelta. It runs a tool loop:
 // when the model returns tool_calls, each kubectl_get, kubectl_logs or
@@ -568,19 +625,51 @@ function streamedToolCalls(calls: StreamedToolCalls): StreamedToolCall[] {
 // until a final answer streams or the tool limits ask for one. It returns
 // the finish_reason of the final response (or stop when the endpoint closes
 // without one) and throws a ChatError with the §5.3 code on failure or timeout.
+// The time the user takes to answer approve does not count towards the timeout.
 export async function streamChatAnswer(
   request: LlmChatRequest,
   controller: AbortController,
   // eslint-disable-next-line no-unused-vars
   onDelta: (text: string) => void,
-  allowedClusterIds?: string[]
+  allowedClusterIds?: string[],
+  approve?: KubectlApprover
 ): Promise<string> {
   const url = `${CHAT_BACKEND_URL}chat/completions`;
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, LLM_TIMEOUT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let remainingMs = LLM_TIMEOUT_MS;
+  let startedAt = 0;
+  let waiting = 0;
+
+  const startTimer = () => {
+    startedAt = Date.now();
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, remainingMs);
+  };
+  const pauseTimer = () => {
+    clearTimeout(timer);
+    remainingMs = Math.max(0, remainingMs - (Date.now() - startedAt));
+  };
+
+  startTimer();
+
+  // Several approvals can wait at once; the clock runs again after the last one
+  const approveUntimed: KubectlApprover | undefined =
+    approve &&
+    (async (approval) => {
+      if (waiting++ === 0) {
+        pauseTimer();
+      }
+      try {
+        return await approve(approval);
+      } finally {
+        if (--waiting === 0 && !controller.signal.aborted) {
+          startTimer();
+        }
+      }
+    });
 
   const abortError = (): ChatError => {
     if (timedOut) {
@@ -784,7 +873,7 @@ export async function streamChatAnswer(
         // Every call needs a result, the ones over the limit as well
         toolCallInputs.map((toolCall, index) =>
           index < allowedCalls
-            ? executeKubectlToolCall(toolCall, allowedClusterIds, controller.signal)
+            ? executeKubectlToolCall(toolCall, allowedClusterIds, controller.signal, approveUntimed)
             : TOOL_LIMIT_RESULT
         )
       );

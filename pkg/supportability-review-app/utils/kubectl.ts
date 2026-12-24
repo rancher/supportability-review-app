@@ -62,9 +62,25 @@ export const ACCEPT_JSON = 'application/json';
 export const ACCEPT_TABLE = 'application/json;as=Table;v=v1;g=meta.k8s.io, application/json';
 const ACCEPT_LOG = 'text/plain, */*';
 
-// Secrets are never returned to the model. ConfigMaps can be added here if a
-// deployment needs them blocked too.
+// Secrets are never returned to the model.
 const DENY = new Set(['secrets']);
+
+// The contents of these are returned to the model only after the user has seen
+// them and allowed it. A table shows no contents, so it needs no approval.
+const NEEDS_APPROVAL = new Set(['configmaps']);
+
+export type KubectlApprovalRequest = {
+  clusterId: string;
+  kind: string;
+  namespace: string;
+  name: string;
+  /** The whole object as YAML, for the user to judge */
+  text: string;
+};
+
+/** Asks the user; false means declined, and a rejection means the answer was aborted */
+// eslint-disable-next-line no-unused-vars
+export type KubectlApprover = (request: KubectlApprovalRequest) => Promise<boolean>;
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
@@ -786,13 +802,39 @@ function toolErrorText(err: any): string {
 
 // The kubectl_get entry point: it always returns text. Failures are
 // returned as `error: ...` so an LLM tool call can read the reason and try
-// another selector or resource instead of aborting the answer.
-export async function kubectlGet(clusterId: string, args: KubectlGetArgs, signal?: AbortSignal): Promise<string> {
+// another selector or resource instead of aborting the answer. Without an
+// approver, the contents that need an approval are refused.
+export async function kubectlGet(
+  clusterId: string,
+  args: KubectlGetArgs,
+  signal?: AbortSignal,
+  approve?: KubectlApprover
+): Promise<string> {
   try {
     const accept = args.output === 'yaml' ? ACCEPT_JSON : ACCEPT_TABLE;
-    const { data } = await requestKubectlResource(clusterId, args, accept, signal);
+    const { descriptor, data } = await requestKubectlResource(clusterId, args, accept, signal);
 
     let text = args.output === 'yaml' ? toYaml(stripNoise(data)) : tableToText(data);
+
+    // An answer that is not a Table is formatted with its contents as well
+    if (NEEDS_APPROVAL.has(descriptor.plural) && (args.output === 'yaml' || !data?.columnDefinitions?.length)) {
+      // One object at a time, so the user can allow one and decline another
+      if (!args.name || !args.namespace) {
+        throw new KubectlError(
+          'invalid',
+          `${descriptor.plural} can only be read as yaml one at a time: list them as a table, then pass namespace and name`
+        );
+      }
+      const { namespace, name } = args;
+
+      // Before grep: the approval covers the whole object, whatever part is read
+      if (!approve || !(await approve({ clusterId, kind: descriptor.kind, namespace, name, text }))) {
+        throw new KubectlError(
+          'declined',
+          `the user declined to share ${descriptor.kind} ${namespace}/${name}; do not request it again`
+        );
+      }
+    }
 
     if (args.grep) {
       text = await grepLines(text, args.grep);

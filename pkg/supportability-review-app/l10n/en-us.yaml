@@ -445,6 +445,7 @@ sr:
         collecting: Reading cluster data into the digest…
         preparing: Picking the evidence for the answer…
         generating: Asking the model…
+        approval: Waiting for your approval…
       error:
         digest_missing: The cluster data digest could not be built. Ask again; if it keeps failing, the cluster API needs a look.
         llm_unreachable: The inference endpoint cannot be reached, so no answer could be produced. Ask again once it is back.
@@ -454,6 +455,12 @@ sr:
       citedNone: This answer cites no detected error.
       omitted: '{ count } more detected errors were left out to make room.'
       truncated: Some earlier turns were dropped to keep the history within its limits.
+    approval:
+      title: 'Liz wants to read the contents of this {kind}:'
+      note: If you allow it, the contents are sent to the Liz API and Google Vertex AI. Check that they hold no passwords or tokens. Your choice applies to this answer only.
+      contents: Show Contents
+      allow: Allow
+      decline: Deny
     pill:
       external: External • Liz API
       notConfigured: Liz API • Not Configured
@@ -465,7 +472,7 @@ sr:
       store: The bundle store cannot be reached
       notConfigured: The Liz API is not configured. Set it in Settings
       relay: The Liz API relay does not answer. The operator may need an update
-    egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs, are sent to the Liz API, which passes them on to Google Vertex AI.'
+    egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs and the ConfigMaps you allow, are sent to the Liz API, which passes them on to Google Vertex AI.'
     digest:
       title: Evidence for answers
       generated: 'Generated { when }'

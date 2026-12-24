@@ -13,6 +13,7 @@ import {
   buildChatHistory,
   cancelActiveAnswers,
   conversation,
+  createApprover,
   fetchChatHealth,
   fetchRelayStatus,
   prepareAnswer,
@@ -368,7 +369,8 @@ export default {
         streaming: true,
         stage: digestReady ? 'preparing' : 'collecting',
         meta: null,
-        error: null
+        error: null,
+        approvals: []
       });
       // The proxy, not the raw push target: the handlers below write through it
       // so the page sees every delta.
@@ -415,7 +417,8 @@ export default {
           (text) => {
             msg.content += text;
           },
-          prepared.meta.clusters
+          prepared.meta.clusters,
+          createApprover(msg, controller.signal)
         );
       } catch (err) {
         if (controller.signal.aborted && !(err instanceof ChatError && err.code === 'llm_timeout')) {
@@ -519,7 +522,35 @@ export default {
             <div class="liz-msg-content" :class="{ empty: !m.content }">{{ m.content }}</div>
             <div v-if="m.streaming" class="liz-msg-stage" data-testid="sr-liz-stage">
               <i class="icon icon-spinner icon-spin" />
-              {{ stageLabel(m.stage) }}
+              {{ stageLabel(m.approvals?.length ? 'approval' : m.stage) }}
+            </div>
+            <div v-for="a in m.approvals" :key="a.id" class="liz-approval" data-testid="sr-liz-approval">
+              <div>
+                {{ t('sr.liz.approval.title', { kind: a.kind }, true) }}
+                <code>{{ a.namespace }}/{{ a.name }}</code>
+                ({{ clusterNames[a.clusterId] || a.clusterId }})
+              </div>
+              <div class="liz-approval-note">{{ t('sr.liz.approval.note') }}</div>
+              <details>
+                <summary>{{ t('sr.liz.approval.contents') }}</summary>
+                <pre>{{ a.text }}</pre>
+              </details>
+              <div class="liz-approval-actions">
+                <button
+                  type="button"
+                  class="btn role-secondary btn-sm"
+                  data-testid="sr-liz-approval-decline"
+                  @click="a.decide(false)">
+                  {{ t('sr.liz.approval.decline') }}
+                </button>
+                <button
+                  type="button"
+                  class="btn role-primary btn-sm"
+                  data-testid="sr-liz-approval-allow"
+                  @click="a.decide(true)">
+                  {{ t('sr.liz.approval.allow') }}
+                </button>
+              </div>
             </div>
             <div v-if="m.error" class="liz-msg-error" data-testid="sr-liz-answer-error">
               {{ errorText(m.error) }}
@@ -731,6 +762,40 @@ export default {
         gap: 6px;
         font-size: 12px;
         color: var(--muted);
+      }
+
+      .liz-approval {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px 14px;
+        border: 1px solid var(--warning);
+        border-radius: var(--border-radius);
+        font-size: 13px;
+        overflow-wrap: anywhere;
+
+        .liz-approval-note {
+          font-size: 12px;
+          color: var(--muted);
+        }
+
+        summary {
+          cursor: pointer;
+        }
+
+        pre {
+          max-height: 300px;
+          margin: 6px 0 0;
+          overflow: auto;
+          font-size: 12px;
+          white-space: pre-wrap;
+        }
+
+        .liz-approval-actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+        }
       }
 
       .liz-msg-error {
