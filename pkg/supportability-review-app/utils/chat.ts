@@ -4,6 +4,7 @@
 // key. The browser reaches the relay through the Rancher service proxy.
 
 import { KubectlApprovalRequest, KubectlApprover } from './kubectl';
+import type { AnonymousAuth, ArgMatch } from './control-plane-args';
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
 import {
   executeKubectlToolCall,
@@ -49,6 +50,8 @@ const SYSTEM_PROMPT =
   'a missing date is unknown. ' +
   'rancherSupport says whether the running Rancher version supports the Kubernetes version and the node operating systems ' +
   'of a cluster; "unknown" means it could not be judged, not that it is supported. ' +
+  'controlPlaneArgs says whether the kube-apiserver accepts anonymous requests, and whether the control plane components ' +
+  'are started with the same cluster and service CIDR; "unknown" again means not judged, as on clusters other than RKE2. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
   'answer without it and say that you could not check it. ' +
   'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
@@ -216,6 +219,12 @@ export type ChatDigestCluster = {
     /** The Kubernetes versions it supports, i.e. `1.33 to 1.35`; absent when unknown */
     kubernetesRange?: string;
     nodeOs: SupportState;
+  };
+  /** The start arguments of the control plane; only RKE2 lets them be read */
+  controlPlaneArgs: {
+    anonymousAuth: AnonymousAuth;
+    clusterCidr: ArgMatch;
+    serviceCidr: ArgMatch;
   };
 };
 
