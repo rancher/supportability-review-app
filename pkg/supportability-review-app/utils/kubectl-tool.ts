@@ -4,7 +4,7 @@
 // executeKubectlToolCall, passing the clusters the digest covers so the model
 // cannot read outside the conversation's context.
 
-import { kubectlApiResources, kubectlGet, kubectlLogs, KubectlGetArgs } from './kubectl';
+import { kubectlApiResources, kubectlGet, kubectlLogs, KubectlApprover, KubectlGetArgs } from './kubectl';
 
 export const KUBECTL_GET_TOOL_NAME = 'kubectl_get';
 export const KUBECTL_LOGS_TOOL_NAME = 'kubectl_logs';
@@ -18,6 +18,8 @@ export const KUBECTL_GET_TOOL = {
       'Run a read-only kubectl get against a Rancher-managed cluster through the Rancher proxy. ' +
       'Returns YAML (managed fields and last-applied noise removed, container env values masked) ' +
       'or a table with the default columns. Secret values are refused. ' +
+      'ConfigMaps can be listed as a table; the contents of one need output yaml with namespace and name, ' +
+      'and the user is asked to allow each one, so read only those the question needs. ' +
       'Use namespace, labelSelector, fieldSelector, limit and grep to narrow large lists.',
     parameters: {
       type: 'object',
@@ -189,7 +191,8 @@ function optionalNumber(args: Record<string, any>, key: string): number | undefi
 export async function executeKubectlToolCall(
   call: KubectlToolCall,
   allowedClusterIds?: string[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  approve?: KubectlApprover
 ): Promise<string> {
   const functionCall = call?.function;
   const toolName = functionCall?.name ?? call?.name ?? '';
@@ -249,7 +252,7 @@ export async function executeKubectlToolCall(
         grep: optionalString(args, 'grep')
       };
 
-      return kubectlGet(clusterId, kubectlArgs, signal);
+      return kubectlGet(clusterId, kubectlArgs, signal, approve);
     }
     case KUBECTL_LOGS_TOOL_NAME: {
       const namespace = typeof args.namespace === 'string' ? args.namespace.trim() : '';
