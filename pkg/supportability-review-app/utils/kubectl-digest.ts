@@ -849,7 +849,8 @@ async function collectCluster(
   const observations: Observation[] = [];
   const ctx: RuleContext = { clusterId, generatedAt, observations };
   let version = fallbackVersion;
-  let nodeCount = 0;
+  // Stays undefined when the nodes cannot be read: 0 would be a false fact
+  let nodeCount: number | undefined;
 
   outcomes.forEach((outcome, index) => {
     const source = sources[index];
@@ -885,9 +886,12 @@ async function collectCluster(
 
   const cluster: ChatDigestCluster = {
     id: cut(clusterId),
-    k8sVersion: cut(version),
-    nodeCount
+    k8sVersion: cut(version)
   };
+
+  if (nodeCount !== undefined) {
+    cluster.nodeCount = nodeCount;
+  }
   const name = str(input.name).trim();
 
   if (name) {
@@ -1122,19 +1126,19 @@ export async function buildKubectlDigest(
   }
 
   const generatedAt = new Date().toISOString();
-  const versions = new Map<string, string>();
+  const inputs = new Map<string, KubectlDigestClusterInput>();
 
   for (const input of clusters || []) {
     const id = str(input?.id).trim();
 
-    if (id && !versions.has(id)) {
-      versions.set(id, str(input?.k8sVersion));
+    if (id && !inputs.has(id)) {
+      inputs.set(id, { ...input, id });
     }
   }
 
-  const ids = [...versions.keys()].sort();
+  const ids = [...inputs.keys()].sort();
   const results = await mapLimited(ids, DIGEST_CLUSTER_CONCURRENCY, (id) =>
-    collectCluster({ id, k8sVersion: versions.get(id) }, generatedAt, signal)
+    collectCluster(inputs.get(id) as KubectlDigestClusterInput, generatedAt, signal)
   );
 
   if (signal?.aborted) {

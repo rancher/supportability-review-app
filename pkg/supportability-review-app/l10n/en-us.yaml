@@ -489,10 +489,7 @@ sr:
         pattern: Pattern
         count: Count
         seen: Seen
-      clusterColumns:
-        name: Cluster
-        version: K8s Version
-        nodes: Nodes
+      clusters: 'Clusters read: { names }'
 
 typeLabel:
   sr.cattle.io.reviewbundle: Review Bundles
