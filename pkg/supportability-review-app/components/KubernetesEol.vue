@@ -1,10 +1,7 @@
 <script>
 import { BadgeState } from '@components/BadgeState';
-import { kubernetesLifecycle } from '../utils/k8s-lifecycle';
+import { EOL_CRITICAL_DAYS, EOL_WARNING_DAYS, kubernetesLifecycle } from '../utils/k8s-lifecycle';
 import { helperData } from '../utils/helper-data';
-
-const CRITICAL_DAYS = 30;
-const WARNING_DAYS = 90;
 
 export default {
   name: 'KubernetesEol',
@@ -26,10 +23,10 @@ export default {
       return this.lifecycle?.daysToEol;
     },
     color() {
-      if (this.daysToEol <= CRITICAL_DAYS) {
+      if (this.daysToEol <= EOL_CRITICAL_DAYS) {
         return 'bg-error';
       }
-      if (this.daysToEol <= WARNING_DAYS) {
+      if (this.daysToEol <= EOL_WARNING_DAYS) {
         return 'bg-warning';
       }
 

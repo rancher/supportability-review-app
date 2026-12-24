@@ -44,6 +44,9 @@ const SYSTEM_PROMPT =
   'Use kubectl_api_resources to list the cluster API resources and CRD names when you do not know the resource name to pass to kubectl_get. ' +
   'Only read clusters listed in the digest. A cluster without nodeCount is one whose nodes could not be read: its node count is unknown, not zero. ' +
   'Refer to clusters by their name in the answer. ' +
+  'eom (end of maintenance) and eol (end of life) in the digest are the support dates of the Kubernetes version of a cluster ' +
+  'and of the Rancher version; generatedAt is the current time. Take these dates only from the digest, not from memory: ' +
+  'a missing date is unknown. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
   'answer without it and say that you could not check it. ' +
   'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
@@ -199,6 +202,17 @@ export type ChatDigestCluster = {
   k8sVersion: string;
   /** Absent when the nodes could not be read */
   nodeCount?: number;
+  /** End of maintenance of the Kubernetes version as `YYYY-MM-DD`; absent when unknown */
+  eom?: string;
+  /** End of life of the Kubernetes version as `YYYY-MM-DD`; absent when unknown */
+  eol?: string;
+};
+
+// The Rancher release that manages the clusters, with the same dates
+export type ChatDigestRancher = {
+  version: string;
+  eom?: string;
+  eol?: string;
 };
 
 // One detected error, citable as its id (E1..En) in answers (§4).
@@ -221,6 +235,8 @@ export type ChatDigest = {
   /** The digest source: the live digest uses "live" */
   runId: string;
   generatedAt?: string;
+  /** Absent when the Rancher version could not be read */
+  rancher?: ChatDigestRancher;
   clusters: ChatDigestCluster[];
   errors: ChatDigestError[];
   detectorVersion: string;
@@ -290,6 +306,8 @@ function seenMs(value: string): number {
 function digestJSON(digest: ChatDigest, selection: PromptSelection): string {
   return JSON.stringify({
     runId: digest.runId,
+    generatedAt: digest.generatedAt,
+    rancher: digest.rancher,
     clusters: selection.clusters,
     errors: selection.errors
   });

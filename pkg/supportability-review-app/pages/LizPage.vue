@@ -20,7 +20,9 @@ import {
   streamChatAnswer,
   trimHistory
 } from '../utils/chat';
+import { fetchHelperData } from '../utils/helper-data';
 import { buildKubectlDigest } from '../utils/kubectl-digest';
+import { rancherVersion } from '../utils/upgrade-warnings';
 
 // The names of the user's date and time format preferences, as on the Engine page
 const DATE_FORMAT = 'date-format';
@@ -249,6 +251,21 @@ export default {
   },
 
   methods: {
+    // The EOM/EOL dates and Rancher version the lifecycle rules judge by. A
+    // failure is handed to the digest, which reports it and is built anyway.
+    async digestLifecycleInput() {
+      const input = { rancherVersion: rancherVersion(this.$store.getters) };
+
+      try {
+        input.eomEol = await fetchHelperData(this.$store.dispatch, 'eom-eol');
+      } catch (err) {
+        console.warn('Failed to read the EOM/EOL dates:', err);
+        input.error = err?.message || err?._statusText || String(err);
+      }
+
+      return input;
+    },
+
     async buildDigest() {
       const request = ++this.digestRequest;
 
@@ -256,7 +273,7 @@ export default {
       this.digestError = null;
 
       try {
-        const digest = await buildKubectlDigest(this.digestClusterInputs);
+        const digest = await buildKubectlDigest(this.digestClusterInputs, await this.digestLifecycleInput());
 
         if (request === this.digestRequest) {
           this.digest = digest;

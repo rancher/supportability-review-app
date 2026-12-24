@@ -2,13 +2,19 @@ import { EomEol } from './helper-data';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+// An end of life this near is critical, or a warning
+export const EOL_CRITICAL_DAYS = 30;
+export const EOL_WARNING_DAYS = 90;
+
 export type KubernetesLifecycle = {
-  /** Provider the dates belong to, i.e. `k3s` */
+  /** Provider the dates belong to, i.e. `k3s`, or `rancher` for Rancher itself */
   provider: string;
-  /** Kubernetes minor version the dates belong to, i.e. `1.35` */
+  /** Minor version the dates belong to, i.e. `1.35` */
   minor: string;
   /** End of maintenance as `YYYY-MM-DD`, or undefined when the provider has no EOM */
   eom?: string;
+  /** Days left until EOM. Negative once maintenance has ended */
+  daysToEom?: number;
   /** End of life as `YYYY-MM-DD` */
   eol?: string;
   /** Days left until EOL. Negative once the version is out of support */
@@ -39,15 +45,13 @@ export function providerFor(version: string): string {
   return UPSTREAM;
 }
 
-// `eomEol` is what the operator serves, see helperData().
-export function kubernetesLifecycle(version: string | undefined, eomEol: EomEol): KubernetesLifecycle | undefined {
+function lifecycleOf(provider: string, version: string | undefined, eomEol: EomEol): KubernetesLifecycle | undefined {
   const parsed = (version || '').match(/^v?(\d+\.\d+)\./);
 
   if (!parsed) {
     return undefined;
   }
 
-  const provider = providerFor(version || '');
   const minor = parsed[1];
   const entry = eomEol[provider]?.[minor];
 
@@ -59,7 +63,18 @@ export function kubernetesLifecycle(version: string | undefined, eomEol: EomEol)
     provider,
     minor,
     eom: entry.eom ? isoDate(entry.eom) : undefined,
+    daysToEom: entry.eom ? daysUntil(entry.eom) : undefined,
     eol: entry.eol ? isoDate(entry.eol) : undefined,
     daysToEol: entry.eol ? daysUntil(entry.eol) : undefined
   };
+}
+
+// `eomEol` is what the operator serves, see helperData().
+export function kubernetesLifecycle(version: string | undefined, eomEol: EomEol): KubernetesLifecycle | undefined {
+  return lifecycleOf(providerFor(version || ''), version, eomEol);
+}
+
+// Undefined for a version without a patch release, i.e. a `v2.14-head` build
+export function rancherLifecycle(version: string | undefined, eomEol: EomEol): KubernetesLifecycle | undefined {
+  return lifecycleOf('rancher', version, eomEol);
 }

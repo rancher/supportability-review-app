@@ -7,7 +7,15 @@
 // Fetch failures become FetchFailed digest errors instead of silence: a cluster
 // the user cannot read must not be mistaken for a healthy one.
 
-import { ChatDigest, ChatDigestCluster, ChatDigestError } from './chat';
+import { ChatDigest, ChatDigestCluster, ChatDigestError, ChatDigestRancher } from './chat';
+import type { EomEol } from './helper-data';
+import {
+  EOL_CRITICAL_DAYS,
+  EOL_WARNING_DAYS,
+  KubernetesLifecycle,
+  kubernetesLifecycle,
+  rancherLifecycle
+} from './k8s-lifecycle';
 import { ACCEPT_JSON, KubectlError, KubectlGetArgs, requestKubectlResource } from './kubectl';
 
 export type KubectlDigestClusterInput = {
@@ -16,6 +24,16 @@ export type KubectlDigestClusterInput = {
   name?: string;
   /** Fallback Kubernetes version from the management cluster when nodes cannot be read */
   k8sVersion?: string;
+};
+
+// What the lifecycle rules need besides the clusters
+export type DigestLifecycleInput = {
+  /** The EOM/EOL dates the operator serves; undefined when they could not be read */
+  eomEol?: EomEol;
+  /** Why the dates could not be read */
+  error?: string;
+  /** The running Rancher version, i.e. `v2.13.1` */
+  rancherVersion?: string;
 };
 
 export const KUBECTL_DETECTOR_VERSION = 'kubectl-1';
@@ -65,6 +83,12 @@ const COMPONENTS: Record<string, string> = {
   RancherBackupFailed: 'rancher',
   CertExpired: 'cert',
   CertExpiringSoon: 'cert',
+  KubernetesEol: 'lifecycle',
+  KubernetesEolSoon: 'lifecycle',
+  KubernetesEom: 'lifecycle',
+  RancherEol: 'lifecycle',
+  RancherEolSoon: 'lifecycle',
+  RancherEom: 'lifecycle',
   FetchFailed: 'detector',
   MoreErrors: 'detector'
 };
@@ -733,6 +757,91 @@ function applyBackups(ctx: RuleContext, items: any[], path: string): void {
   });
 }
 
+// --- Lifecycle rules ------------------------------------------------------
+
+// Rancher itself is not a resource of a listed cluster; it runs on local.
+const RANCHER_CLUSTER_ID = 'local';
+
+// One finding at most: an end of life makes the end of maintenance before it moot.
+function applyLifecycle(
+  ctx: RuleContext,
+  product: 'Kubernetes' | 'Rancher',
+  version: string,
+  lifecycle: KubernetesLifecycle | undefined
+): void {
+  const { eom, daysToEom, eol, daysToEol } = lifecycle || {};
+  const add = (pattern: string, severity: Severity, detail: string, since?: string) =>
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      `${product}${pattern}`,
+      severity,
+      undefined,
+      undefined,
+      `${product} ${version} ${detail}`,
+      '',
+      since,
+      ctx.generatedAt
+    );
+
+  if (daysToEol !== undefined && daysToEol < 0) {
+    add('Eol', 'critical', `reached end of life on ${eol}`, eol);
+  } else if (daysToEol !== undefined && daysToEol <= EOL_WARNING_DAYS) {
+    add(
+      'EolSoon',
+      daysToEol <= EOL_CRITICAL_DAYS ? 'critical' : 'warning',
+      `reaches end of life on ${eol}, ${daysToEol} days left`
+    );
+  } else if (daysToEom !== undefined && daysToEom < 0) {
+    add('Eom', 'warning', `reached end of maintenance on ${eom}${eol ? `, end of life on ${eol}` : ''}`, eom);
+  }
+}
+
+function lifecycleDates(lifecycle: KubernetesLifecycle | undefined): { eom?: string; eol?: string } {
+  return {
+    ...(lifecycle?.eom ? { eom: lifecycle.eom } : {}),
+    ...(lifecycle?.eol ? { eol: lifecycle.eol } : {})
+  };
+}
+
+// Judges the Rancher release, and reports lifecycle inputs that could not be
+// read so that a missing finding is not taken for a supported version.
+function collectRancher(
+  input: DigestLifecycleInput,
+  generatedAt: string
+): { rancher?: ChatDigestRancher; observations: Observation[] } {
+  const observations: Observation[] = [];
+  const ctx: RuleContext = { clusterId: RANCHER_CLUSTER_ID, generatedAt, observations };
+  const version = str(input.rancherVersion).trim();
+  const fetchFailed = (sample: string) =>
+    addObservation(
+      observations,
+      ctx.clusterId,
+      generatedAt,
+      'FetchFailed',
+      'warning',
+      undefined,
+      undefined,
+      sample,
+      ''
+    );
+
+  if (!input.eomEol) {
+    fetchFailed(`EOM/EOL dates: ${input.error || 'not available'}`);
+  }
+  if (!version) {
+    fetchFailed('Rancher version: not available');
+
+    return { observations };
+  }
+  const lifecycle = rancherLifecycle(version, input.eomEol || {});
+
+  applyLifecycle(ctx, 'Rancher', version, lifecycle);
+
+  return { rancher: { version: cut(version), ...lifecycleDates(lifecycle) }, observations };
+}
+
 type SourceDefinition = {
   key: string;
   args: KubectlGetArgs;
@@ -837,6 +946,7 @@ function applySourceRule(
 
 async function collectCluster(
   input: KubectlDigestClusterInput,
+  eomEol: EomEol,
   generatedAt: string,
   signal?: AbortSignal
 ): Promise<{ cluster: ChatDigestCluster; observations: Observation[] }> {
@@ -884,9 +994,14 @@ async function collectCluster(
     }
   });
 
+  const lifecycle = kubernetesLifecycle(version, eomEol);
+
+  applyLifecycle(ctx, 'Kubernetes', version, lifecycle);
+
   const cluster: ChatDigestCluster = {
     id: cut(clusterId),
-    k8sVersion: cut(version)
+    k8sVersion: cut(version),
+    ...lifecycleDates(lifecycle)
   };
 
   if (nodeCount !== undefined) {
@@ -1119,6 +1234,7 @@ async function mapLimited<T, R>(items: T[], concurrency: number, fn: MapRunner<T
 // failures become FetchFailed errors; the digest itself is always produced.
 export async function buildKubectlDigest(
   clusters: KubectlDigestClusterInput[],
+  lifecycle: DigestLifecycleInput,
   signal?: AbortSignal
 ): Promise<ChatDigest> {
   if (signal?.aborted) {
@@ -1138,14 +1254,14 @@ export async function buildKubectlDigest(
 
   const ids = [...inputs.keys()].sort();
   const results = await mapLimited(ids, DIGEST_CLUSTER_CONCURRENCY, (id) =>
-    collectCluster(inputs.get(id) as KubectlDigestClusterInput, generatedAt, signal)
+    collectCluster(inputs.get(id) as KubectlDigestClusterInput, lifecycle.eomEol || {}, generatedAt, signal)
   );
 
   if (signal?.aborted) {
     throw new KubectlError('cancelled', 'digest generation was cancelled');
   }
 
-  const observations: Observation[] = [];
+  const { rancher, observations } = collectRancher(lifecycle, generatedAt);
   const clusterEntries: ChatDigestCluster[] = [];
 
   for (const result of results) {
@@ -1160,6 +1276,7 @@ export async function buildKubectlDigest(
   const digest: ChatDigest = {
     runId: LIVE_RUN_ID,
     generatedAt,
+    ...(rancher ? { rancher } : {}),
     clusters: clusterEntries,
     errors: [],
     detectorVersion: KUBECTL_DETECTOR_VERSION
