@@ -8,6 +8,7 @@
 // the user cannot read must not be mistaken for a healthy one.
 
 import { ChatDigest, ChatDigestCluster, ChatDigestError, ChatDigestRancher, SupportState } from './chat';
+import { ArgComparison, checkControlPlaneArgs, CONTROL_PLANE_SELECTOR } from './control-plane-args';
 import type { HelperData, OsMatrix } from './helper-data';
 import {
   EOL_CRITICAL_DAYS,
@@ -104,6 +105,9 @@ const COMPONENTS: Record<string, string> = {
   RancherEom: 'lifecycle',
   KubernetesUnsupported: 'support-matrix',
   NodeOsUnsupported: 'support-matrix',
+  ApiServerAnonymousAuth: 'control-plane',
+  ClusterCidrMismatch: 'control-plane',
+  ServiceCidrMismatch: 'control-plane',
   FetchFailed: 'detector',
   MoreErrors: 'detector'
 };
@@ -946,6 +950,70 @@ function collectRancher(
   return { rancher: { version: cut(version), ...lifecycleDates(lifecycle) }, observations };
 }
 
+// --- Control plane rules --------------------------------------------------
+
+const ARG_GROUP_CAP = 3;
+const ARG_POD_CAP = 2;
+
+// Names the pods instead of the values: samples have their IPs masked, so two
+// CIDRs would read the same.
+function addArgMismatch(ctx: RuleContext, pattern: string, arg: string, comparison: ArgComparison, path: string): void {
+  if (comparison.state !== 'mismatch') {
+    return;
+  }
+  const groups = comparison.groups.slice(0, ARG_GROUP_CAP).map(({ pods }) => {
+    const more = pods.length - ARG_POD_CAP;
+
+    return pods.slice(0, ARG_POD_CAP).join(', ') + (more > 0 ? ` and ${more} more` : '');
+  });
+
+  addObservation(
+    ctx.observations,
+    ctx.clusterId,
+    ctx.generatedAt,
+    pattern,
+    'error',
+    CONTROL_PLANE_NAMESPACE,
+    undefined,
+    `--${arg} has ${comparison.groups.length} different values: ${groups.join(' / ')}`,
+    path
+  );
+}
+
+// `pods` is undefined when they were not or could not be read.
+function applyControlPlane(
+  ctx: RuleContext,
+  version: string,
+  pods: any[] | undefined,
+  path: string
+): ChatDigestCluster['controlPlaneArgs'] {
+  if (!pods || providerFor(version) !== 'rke2') {
+    return { anonymousAuth: 'unknown', clusterCidr: 'unknown', serviceCidr: 'unknown' };
+  }
+  const check = checkControlPlaneArgs(pods);
+  for (const { pod, node, index, explicit } of check.anonymousPods) {
+    addObservation(
+      ctx.observations,
+      ctx.clusterId,
+      ctx.generatedAt,
+      'ApiServerAnonymousAuth',
+      'warning',
+      CONTROL_PLANE_NAMESPACE,
+      node,
+      `${pod} accepts anonymous requests: --anonymous-auth ${explicit ? 'is true' : 'is not set and defaults to true'}`,
+      apiRef(path, `/items/${index}/spec/containers`)
+    );
+  }
+  addArgMismatch(ctx, 'ClusterCidrMismatch', 'cluster-cidr', check.clusterCidr, path);
+  addArgMismatch(ctx, 'ServiceCidrMismatch', 'service-cluster-ip-range', check.serviceCidr, path);
+
+  return {
+    anonymousAuth: check.anonymousAuth,
+    clusterCidr: check.clusterCidr.state,
+    serviceCidr: check.serviceCidr.state
+  };
+}
+
 type SourceDefinition = {
   key: string;
   args: KubectlGetArgs;
@@ -970,6 +1038,20 @@ const REQUIRED_SOURCES: SourceDefinition[] = [
   // Optional CRDs may not exist on every cluster; a missing one is simply absent.
   { key: 'volumes', args: { resource: 'volumes.longhorn.io', limit: LIST_LIMIT }, optional: true }
 ];
+
+const CONTROL_PLANE_NAMESPACE = 'kube-system';
+
+// Read apart from the other pods, whose list may be cut before these.
+const CONTROL_PLANE_SOURCE: SourceDefinition = {
+  key: 'controlPlane',
+  args: {
+    resource: 'pods',
+    namespace: CONTROL_PLANE_NAMESPACE,
+    labelSelector: CONTROL_PLANE_SELECTOR,
+    limit: LIST_LIMIT
+  },
+  optional: false
+};
 
 // Rancher's own resources live on the upstream cluster only.
 const RANCHER_SOURCES: SourceDefinition[] = [
@@ -1057,8 +1139,12 @@ async function collectCluster(
   const clusterId = str(input.id).trim();
   const fallbackVersion = str(input.k8sVersion);
   // Keep the optional Longhorn source last in REQUIRED_SOURCES; local adds the
-  // Rancher CR sources after it.
-  const sources = clusterId === 'local' ? [...REQUIRED_SOURCES, ...RANCHER_SOURCES] : REQUIRED_SOURCES;
+  // Rancher CR sources after it, and RKE2 its control plane pods.
+  const sources = [
+    ...REQUIRED_SOURCES,
+    ...(clusterId === 'local' ? RANCHER_SOURCES : []),
+    ...(!fallbackVersion || providerFor(fallbackVersion) === 'rke2' ? [CONTROL_PLANE_SOURCE] : [])
+  ];
   const outcomes = await Promise.all(sources.map((source) => fetchList(clusterId, source.args, signal)));
   const observations: Observation[] = [];
   const ctx: RuleContext = { clusterId, generatedAt, observations };
@@ -1066,6 +1152,7 @@ async function collectCluster(
   // Stays undefined when the nodes cannot be read: 0 would be a false fact
   let nodeCount: number | undefined;
   let nodes: any[] | undefined;
+  let controlPlane: { items: any[]; path: string } | undefined;
 
   outcomes.forEach((outcome, index) => {
     const source = sources[index];
@@ -1097,6 +1184,8 @@ async function collectCluster(
       version = meta.k8sVersion || fallbackVersion;
       nodeCount = meta.nodeCount ?? outcome.items.length;
       nodes = outcome.items;
+    } else if (source.key === CONTROL_PLANE_SOURCE.key) {
+      controlPlane = outcome;
     }
   });
 
@@ -1108,7 +1197,8 @@ async function collectCluster(
     id: cut(clusterId),
     k8sVersion: cut(version),
     ...lifecycleDates(lifecycle),
-    rancherSupport: applySupport(ctx, input, version, nodes, reference)
+    rancherSupport: applySupport(ctx, input, version, nodes, reference),
+    controlPlaneArgs: applyControlPlane(ctx, version, controlPlane?.items, controlPlane?.path || '')
   };
 
   if (nodeCount !== undefined) {
