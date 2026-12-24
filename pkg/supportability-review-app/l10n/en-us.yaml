@@ -422,7 +422,6 @@ sr:
     reset: Reset Chat
     resetTooltip: Clear this conversation and start over
     intro: Ask Liz about your clusters, grounded in live cluster data read with kubectl. Answers arrive as a stream from the Liz API, which uses Google Vertex AI. Below you can see the evidence digest that is sent with a question.
-    modelTag: 'Model: { model }'
     settings:
       button: Settings
       title: Liz API Settings
