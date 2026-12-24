@@ -30,11 +30,10 @@ const TOOL_LIMITS = { rounds: 10, calls: 40 };
 const TOOL_LIMIT_RESULT = 'Not executed: the tool call limit of this answer is reached.';
 const TOOL_LIMIT_PROMPT =
   'The tool call limit of this answer is reached and no more tools are available. ' +
-  'Answer the question now with the results you already have, and say what you could not check.';
+  'Answer the question now with the results you already have, in the language of the question, and say what you could not check.';
 
-// §6.3 system prompt. The answer language is English for every question
-// (decided 2026-12-14); the refusal sentence is quoted in the same language the
-// model is told to answer in.
+// §6.3 system prompt. The answer follows the language of the latest question;
+// the refusal sentence is quoted in English and translated by the model.
 const SYSTEM_PROMPT =
   'Answer using facts from the digest and from kubectl_get, kubectl_logs and kubectl_api_resources tool results. ' +
   'Use kubectl_get to read live cluster resources when the digest does not answer the question, ' +
@@ -47,8 +46,10 @@ const SYSTEM_PROMPT =
   'answer without it and say that you could not check it. ' +
   'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
   'and answer as soon as you have enough. ' +
-  'When neither gives a basis, say "I cannot determine from the detected errors". ' +
-  'Cite errors with their E<id>. Answer in English.';
+  'When neither gives a basis, say "I cannot determine from the detected errors", in the language of your answer. ' +
+  'Cite errors with their E<id>. ' +
+  'Answer in the language of the latest user question, whatever the language of the digest, the tool results ' +
+  'and the earlier conversation. Do not translate resource names, log lines, error messages or E<id> citations.';
 
 export type ChatHistoryTurn = { role: 'user' | 'assistant'; content: string };
 
