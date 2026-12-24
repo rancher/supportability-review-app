@@ -111,7 +111,7 @@ export function init($extension, store) {
 
   // the Liz chat page, listed below Log Downloads. It shows the chat backend's
   // store health, probes the model endpoint from the browser, and sends questions
-  // to it: Google Vertex AI, through the relay of the chat backend.
+  // to it: the Liz API and Google Vertex AI, through the relay of the chat backend.
   virtualType({
     labelKey: 'sr.menuLabels.liz',
     label: 'Liz',

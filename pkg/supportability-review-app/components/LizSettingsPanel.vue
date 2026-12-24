@@ -2,10 +2,10 @@
 import { Banner } from '@components/Banner';
 import LabeledInput from '@components/Form/LabeledInput/LabeledInput.vue';
 import LabeledSelect from '@shell/components/form/LabeledSelect.vue';
-import { DEFAULT_LOCATION, DEFAULT_MODEL, listSecrets, loadLizSettings, saveLizSettings } from '../utils/liz-settings';
+import { listSecrets, loadLizSettings, parseEndpoint, saveLizSettings } from '../utils/liz-settings';
 
-// The Vertex AI settings of the Liz page. Unlike the Engine settings they are saved with
-// a button: saving is what starts sending data to Google, so it is never done halfway.
+// The Liz API settings of the Liz page. Unlike the Engine settings they are saved with
+// a button: saving is what starts sending data out, so it is never done halfway.
 export default {
   name: 'LizSettingsPanel',
 
@@ -21,9 +21,7 @@ export default {
     return {
       loading: true,
       loadError: null,
-      project: '',
-      location: DEFAULT_LOCATION,
-      model: DEFAULT_MODEL,
+      endpoint: '',
       // "namespace/name"
       secret: '',
       secrets: [],
@@ -41,18 +39,27 @@ export default {
       return this.secret && !this.secrets.includes(this.secret) ? [this.secret, ...this.secrets] : this.secrets;
     },
 
-    // Both, or neither to stop using Vertex AI; the others have defaults
-    isValid() {
-      return !!this.project.trim() === !!this.secret;
+    // Both, or neither to stop using the Liz API
+    isComplete() {
+      return !!this.endpoint.trim() === !!this.secret;
+    },
+
+    endpointInvalid() {
+      return !!this.endpoint.trim() && !parseEndpoint(this.endpoint);
+    },
+
+    // Allowed for test servers, but never without saying so
+    endpointInsecure() {
+      return parseEndpoint(this.endpoint)?.protocol === 'http:';
     },
 
     // Not after a failed load: saving would overwrite settings nobody has seen
     canSave() {
-      return !this.loading && !this.loadError && !this.saving && this.isValid;
+      return !this.loading && !this.loadError && !this.saving && this.isComplete && !this.endpointInvalid;
     },
 
     edited() {
-      return [this.project, this.location, this.model, this.secret].join('\n');
+      return [this.endpoint, this.secret].join('\n');
     }
   },
 
@@ -68,9 +75,7 @@ export default {
     try {
       const settings = await loadLizSettings(this.$store.dispatch);
 
-      this.project = settings.project;
-      this.location = settings.location;
-      this.model = settings.model;
+      this.endpoint = settings.endpoint;
       this.secret = settings.secretName ? `${settings.secretNamespace}/${settings.secretName}` : '';
     } catch (err) {
       console.error('Failed to load the Liz settings:', err);
@@ -101,9 +106,7 @@ export default {
 
       try {
         await saveLizSettings(this.$store.dispatch, {
-          project: this.project.trim(),
-          location: this.location.trim() || DEFAULT_LOCATION,
-          model: this.model.trim() || DEFAULT_MODEL,
+          endpoint: this.endpoint.trim(),
           secretNamespace,
           secretName
         });
@@ -130,23 +133,11 @@ export default {
 
     <div class="fields">
       <LabeledInput
-        v-model:value="project"
+        v-model:value="endpoint"
         :disabled="loading || saving"
-        :label="t('sr.liz.settings.project')"
-        placeholder="my-gcp-project"
-        data-testid="sr-liz-settings-project" />
-      <LabeledInput
-        v-model:value="location"
-        :disabled="loading || saving"
-        :label="t('sr.liz.settings.location')"
-        placeholder="global"
-        data-testid="sr-liz-settings-location" />
-      <LabeledInput
-        v-model:value="model"
-        :disabled="loading || saving"
-        :label="t('sr.liz.settings.model')"
-        placeholder="google/gemini-3.8-flash"
-        data-testid="sr-liz-settings-model" />
+        :label="t('sr.liz.settings.endpoint')"
+        placeholder="https://liz.example.com"
+        data-testid="sr-liz-settings-endpoint" />
       <LabeledSelect
         v-model:value="secret"
         :disabled="loading || saving"
@@ -162,7 +153,13 @@ export default {
     <Banner v-if="secretsError" color="warning">
       {{ t('sr.liz.settings.secretsFailed', { error: secretsError }, true) }}
     </Banner>
-    <Banner v-if="!loading && !isValid" color="warning">
+    <Banner v-if="endpointInvalid" color="error" data-testid="sr-liz-settings-endpoint-invalid">
+      {{ t('sr.liz.settings.endpointInvalid') }}
+    </Banner>
+    <Banner v-if="endpointInsecure" color="warning" data-testid="sr-liz-settings-endpoint-insecure">
+      {{ t('sr.liz.settings.endpointInsecure') }}
+    </Banner>
+    <Banner v-if="!loading && !isComplete" color="warning">
       {{ t('sr.liz.settings.incomplete') }}
     </Banner>
     <Banner v-if="saveError" color="error">

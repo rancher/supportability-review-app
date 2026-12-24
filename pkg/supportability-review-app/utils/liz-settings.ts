@@ -1,4 +1,4 @@
-// The Vertex AI settings of the Liz page, kept in a ConfigMap next to the operator. The
+// The Liz API settings of the Liz page, kept in a ConfigMap next to the operator. The
 // chat backend reads them, and the Secret they name, at every request, so a change
 // applies without a restart. The keys are shared with the operator.
 
@@ -10,14 +10,9 @@ const SECRETS_URL = '/k8s/clusters/local/api/v1/secrets';
 const METADATA_ONLY = 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1';
 const PAGE_SIZE = 500;
 
-export const DEFAULT_LOCATION = 'global';
-export const DEFAULT_MODEL = 'google/gemini-3.8-flash';
-
 export type LizSettings = {
-  project: string;
-  location: string;
-  model: string;
-  /** The Secret of the local cluster that holds the service account key */
+  endpoint: string;
+  /** The Secret of the local cluster that holds the API key */
   secretNamespace: string;
   secretName: string;
 };
@@ -25,13 +20,29 @@ export type LizSettings = {
 export async function loadLizSettings(dispatch: any): Promise<LizSettings> {
   const data = (await readConfigMap(dispatch, NAME))?.data || {};
 
+  // Without an endpoint the Secret is of an earlier version, and holds a Google key
+  if (!data.endpoint) {
+    return { endpoint: '', secretNamespace: '', secretName: '' };
+  }
+
   return {
-    project: data.project || '',
-    location: data.location || DEFAULT_LOCATION,
-    model: data.model || DEFAULT_MODEL,
+    endpoint: data.endpoint,
     secretNamespace: data.secretNamespace || '',
     secretName: data.secretName || ''
   };
+}
+
+// The URL of an endpoint the chat backend accepts, or null
+export function parseEndpoint(value: string): URL | null {
+  try {
+    const url = new URL(value.trim());
+    const plain = !url.username && !url.password && !url.search && !url.hash;
+
+    // URL also takes forms such as https:host, which the chat backend does not
+    return plain && /^https?:\/\//i.test(value.trim()) ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function saveLizSettings(dispatch: any, settings: LizSettings): Promise<void> {
@@ -39,7 +50,7 @@ export async function saveLizSettings(dispatch: any, settings: LizSettings): Pro
 }
 
 // The Opaque Secrets of the local cluster as "namespace/name". The other types, such as
-// certificates, tokens and Helm releases, cannot hold a Google key.
+// certificates, tokens and Helm releases, are not where an API key is kept.
 export async function listSecrets(): Promise<string[]> {
   const out: string[] = [];
   let next = '';

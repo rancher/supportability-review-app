@@ -418,27 +418,27 @@ sr:
     noNotificationCenter: Rancher versions before 2.12 have no Notification Center, so progress is only shown on this page. Keep this page open until the download finishes.
   liz:
     title: Liz
-    subtitle: AI Assistant • Google Vertex AI (Data Is Sent to Google)
+    subtitle: AI Assistant • Liz API with Google Vertex AI (Data Is Sent Outside)
     reset: Reset Chat
     resetTooltip: Clear this conversation and start over
-    intro: Ask Liz about your clusters, grounded in live cluster data read with kubectl. Answers arrive as a stream from Google Vertex AI. Below you can see the evidence digest that is sent with a question.
-    modelTag: 'Vertex AI: { model }'
+    intro: Ask Liz about your clusters, grounded in live cluster data read with kubectl. Answers arrive as a stream from the Liz API, which uses Google Vertex AI. Below you can see the evidence digest that is sent with a question.
+    modelTag: 'Model: { model }'
     settings:
       button: Settings
-      title: Vertex AI Settings
-      project: Project
-      location: Location
-      model: Model
-      secret: Secret
-      secretHint: The Secret of the local cluster that holds a Google service account key in JSON, with the roles/aiplatform.user role. These settings are shared by every user. Clear Project and Secret to stop using Vertex AI.
-      incomplete: Set both Project and Secret, or clear both to stop using Vertex AI.
+      title: Liz API Settings
+      endpoint: Endpoint
+      endpointInvalid: The endpoint must be a plain URL that starts with https://.
+      endpointInsecure: This endpoint is not encrypted. The API key, your questions and the cluster data can be read on the way. Use https:// except for tests.
+      secret: API Key Secret
+      secretHint: The Secret of the local cluster that holds the API key you received for Liz. These settings are shared by every user. Clear Endpoint and API Key Secret to stop using the Liz API.
+      incomplete: Set both Endpoint and API Key Secret, or clear both to stop using the Liz API.
       secretsFailed: 'The secrets of the local cluster could not be listed: { error }'
       loadFailed: 'The settings could not be read: { error }'
       saveFailed: 'Failed to save the settings: { error }'
       saved: Saved
     send: Send
     input:
-      placeholder: Ask Liz a question (sent to Google Vertex AI)...
+      placeholder: Ask Liz a question (sent to the Liz API and Google Vertex AI)...
     answer:
       queued: Thinking…
       empty: '(no answer text)'
@@ -456,17 +456,17 @@ sr:
       omitted: '{ count } more detected errors were left out to make room.'
       truncated: Some earlier turns were dropped to keep the history within its limits.
     pill:
-      external: External • Vertex AI
-      notConfigured: Vertex AI • Not Configured
-      inferenceOffline: Vertex AI • Inference Offline
-      storeUnreachable: Vertex AI • Store Unreachable
+      external: External • Liz API
+      notConfigured: Liz API • Not Configured
+      inferenceOffline: Liz API • Inference Offline
+      storeUnreachable: Liz API • Store Unreachable
       backendUnreachable: Chat Backend Unreachable
       checking: Checking...
     issue:
       store: The bundle store cannot be reached
-      notConfigured: Vertex AI is not configured. Set it in Settings
-      vertexAI: The Vertex AI relay does not answer. The operator may need an update
-    egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs, are sent to Google Vertex AI.'
+      notConfigured: The Liz API is not configured. Set it in Settings
+      relay: The Liz API relay does not answer. The operator may need an update
+    egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs, are sent to the Liz API, which passes them on to Google Vertex AI.'
     digest:
       title: Evidence for answers
       generated: 'Generated { when }'
