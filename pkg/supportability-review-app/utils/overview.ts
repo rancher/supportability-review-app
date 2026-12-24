@@ -9,7 +9,7 @@
 // the three designs (list, cards, countdown).
 
 import { daysUntilDate } from './cert-expiry';
-import { kubernetesLifecycle } from './k8s-lifecycle';
+import { EOL_CRITICAL_DAYS, EOL_WARNING_DAYS, kubernetesLifecycle } from './k8s-lifecycle';
 import { kubernetesSupport } from './k8s-support';
 import type { CertEventRecord } from './cert-expiry';
 import type { Finding } from './health-findings';
@@ -82,10 +82,6 @@ export type OverviewInput = {
 // A certificate inside the renewal window is critical soon; the mockup treats
 // everything past a month as warnable
 const CERT_CRITICAL_DAYS = 30;
-// The KubernetesEol component's own thresholds, so the same version is
-// flagged the same way on both pages
-const EOL_CRITICAL_DAYS = 30;
-const EOL_WARNING_DAYS = 90;
 // What a warning without a date is worth in the urgency sort (C2, C3)
 const ONGOING_URGENCY = 30;
 
