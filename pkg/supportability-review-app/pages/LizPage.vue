@@ -477,7 +477,6 @@ export default {
         </div>
       </div>
       <div class="liz-header-actions">
-        <span v-if="model" class="liz-model-tag">{{ t('sr.liz.modelTag', { model }, true) }}</span>
         <button
           type="button"
           class="btn role-secondary btn-sm"
@@ -679,16 +678,6 @@ export default {
       display: flex;
       align-items: center;
       gap: 12px;
-    }
-
-    .liz-model-tag {
-      font-family: var(--mono-font, monospace);
-      font-size: 11px;
-      color: var(--muted);
-      padding: 4px 8px;
-      border: 1px solid var(--border);
-      border-radius: var(--border-radius);
-      white-space: nowrap;
     }
   }
 
