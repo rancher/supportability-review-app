@@ -40,6 +40,10 @@ export default {
 
   emits: ['retry'],
 
+  data() {
+    return { expanded: false };
+  },
+
   methods: {
     retry() {
       this.$emit('retry');
@@ -47,6 +51,10 @@ export default {
 
     clusterName(id) {
       return this.clusterNames[id] || id;
+    },
+
+    clusterList(digest) {
+      return digest.clusters.map((c) => this.clusterName(c.id)).join(', ');
     },
 
     time(value) {
@@ -64,83 +72,87 @@ export default {
 <template>
   <div class="liz-digest" data-testid="sr-liz-digest">
     <div class="digest-head">
-      <h3>{{ t('sr.liz.digest.title') }}</h3>
+      <h3>
+        <button
+          type="button"
+          class="digest-toggle"
+          :aria-expanded="expanded ? 'true' : 'false'"
+          aria-controls="sr-liz-digest-body"
+          data-testid="sr-liz-digest-toggle"
+          @click="expanded = !expanded">
+          <i :class="['icon', expanded ? 'icon-chevron-down' : 'icon-chevron-right']" aria-hidden="true" />
+          {{ t('sr.liz.digest.title') }}
+        </button>
+      </h3>
       <span v-if="digest && digest.generatedAt" class="generated">
         {{ t('sr.liz.digest.generated', { when: time(digest.generatedAt) }, true) }}
       </span>
       <i v-if="loading" class="icon icon-spinner icon-spin" />
     </div>
 
-    <div v-if="loading && !digest" class="digest-loading text-muted">
-      {{ t('sr.liz.digest.loading') }}
-    </div>
-
-    <Banner v-else-if="error" color="error" data-testid="sr-liz-digest-error">
+    <!-- A failed read stays visible while the details are collapsed -->
+    <Banner v-if="error" color="error" data-testid="sr-liz-digest-error">
       {{ t('sr.liz.digest.failed', { error }, true) }}
       <button type="button" class="btn btn-sm role-secondary retry" @click="retry">
         {{ t('sr.liz.digest.retry') }}
       </button>
     </Banner>
 
-    <template v-else-if="digest">
-      <div class="digest-meta text-muted">
-        {{ t('sr.liz.digest.detector', { version: digest.detectorVersion }, true) }}
+    <div v-show="expanded" id="sr-liz-digest-body" class="digest-body">
+      <div v-if="loading && !digest" class="digest-loading text-muted">
+        {{ t('sr.liz.digest.loading') }}
       </div>
 
-      <Banner v-if="!digest.errors.length" color="success" data-testid="sr-liz-digest-clean">
-        {{ t('sr.liz.digest.noErrors') }}
-      </Banner>
-      <table v-else class="digest-errors" data-testid="sr-liz-digest-errors">
-        <thead>
-          <tr>
-            <th>{{ t('sr.liz.digest.columns.id') }}</th>
-            <th>{{ t('sr.liz.digest.columns.severity') }}</th>
-            <th>{{ t('sr.liz.digest.columns.component') }}</th>
-            <th>{{ t('sr.liz.digest.columns.where') }}</th>
-            <th>{{ t('sr.liz.digest.columns.pattern') }}</th>
-            <th>{{ t('sr.liz.digest.columns.count') }}</th>
-            <th>{{ t('sr.liz.digest.columns.seen') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="e in errorRows(digest)" :key="e.id">
-            <td>
-              <code>{{ e.id }}</code>
-            </td>
-            <td>{{ e.severity }}</td>
-            <td>{{ e.component }}</td>
-            <td>
-              {{ clusterName(e.cluster) }}
-              <template v-if="e.namespace">/ {{ e.namespace }}</template>
-              <template v-if="e.node">/ {{ e.node }}</template>
-            </td>
-            <td>
-              {{ e.pattern }}
-              <pre v-if="e.sample && e.sample.length" class="sample">{{ e.sample.join('\n') }}</pre>
-            </td>
-            <td>{{ e.count }}</td>
-            <td class="text-muted">{{ e.seen }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <template v-else-if="digest && !error">
+        <div class="digest-meta text-muted">
+          {{ t('sr.liz.digest.detector', { version: digest.detectorVersion }, true) }}
+        </div>
 
-      <table v-if="digest.clusters && digest.clusters.length" class="digest-clusters">
-        <thead>
-          <tr>
-            <th>{{ t('sr.liz.digest.clusterColumns.name') }}</th>
-            <th>{{ t('sr.liz.digest.clusterColumns.version') }}</th>
-            <th>{{ t('sr.liz.digest.clusterColumns.nodes') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="c in digest.clusters" :key="c.id">
-            <td>{{ clusterName(c.id) }}</td>
-            <td>{{ c.k8sVersion }}</td>
-            <td>{{ c.nodeCount }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </template>
+        <Banner v-if="!digest.errors.length" color="success" data-testid="sr-liz-digest-clean">
+          {{ t('sr.liz.digest.noErrors') }}
+        </Banner>
+        <table v-else class="digest-errors" data-testid="sr-liz-digest-errors">
+          <thead>
+            <tr>
+              <th>{{ t('sr.liz.digest.columns.id') }}</th>
+              <th>{{ t('sr.liz.digest.columns.severity') }}</th>
+              <th>{{ t('sr.liz.digest.columns.component') }}</th>
+              <th>{{ t('sr.liz.digest.columns.where') }}</th>
+              <th>{{ t('sr.liz.digest.columns.pattern') }}</th>
+              <th>{{ t('sr.liz.digest.columns.count') }}</th>
+              <th>{{ t('sr.liz.digest.columns.seen') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="e in errorRows(digest)" :key="e.id">
+              <td>
+                <code>{{ e.id }}</code>
+              </td>
+              <td>{{ e.severity }}</td>
+              <td>{{ e.component }}</td>
+              <td>
+                {{ clusterName(e.cluster) }}
+                <template v-if="e.namespace">/ {{ e.namespace }}</template>
+                <template v-if="e.node">/ {{ e.node }}</template>
+              </td>
+              <td>
+                {{ e.pattern }}
+                <pre v-if="e.sample && e.sample.length" class="sample">{{ e.sample.join('\n') }}</pre>
+              </td>
+              <td>{{ e.count }}</td>
+              <td class="text-muted">{{ e.seen }}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div
+          v-if="digest.clusters && digest.clusters.length"
+          class="digest-clusters text-muted"
+          data-testid="sr-liz-digest-clusters">
+          {{ t('sr.liz.digest.clusters', { names: clusterList(digest) }, true) }}
+        </div>
+      </template>
+    </div>
   </div>
 </template>
 
@@ -155,11 +167,27 @@ export default {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-bottom: 10px;
 
     h3 {
       margin: 0;
       font-size: 14px;
+    }
+
+    .digest-toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+
+      &:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+      }
     }
 
     .generated {
@@ -169,10 +197,19 @@ export default {
     }
   }
 
+  .digest-body {
+    margin-top: 10px;
+  }
+
   .digest-loading,
   .digest-meta {
     font-size: 12px;
     margin-bottom: 10px;
+  }
+
+  .digest-clusters {
+    font-size: 12px;
+    margin-top: 10px;
   }
 
   .retry {

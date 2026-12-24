@@ -42,7 +42,8 @@ const SYSTEM_PROMPT =
   'and optionally container, tailLines, sinceSeconds, previous and grep. ' +
   'For a container that restarted or is in CrashLoopBackOff, read its previous log. ' +
   'Use kubectl_api_resources to list the cluster API resources and CRD names when you do not know the resource name to pass to kubectl_get. ' +
-  'Only read clusters listed in the digest. ' +
+  'Only read clusters listed in the digest. A cluster without nodeCount is one whose nodes could not be read: its node count is unknown, not zero. ' +
+  'Refer to clusters by their name in the answer. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
   'answer without it and say that you could not check it. ' +
   'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
@@ -196,7 +197,8 @@ export type ChatDigestCluster = {
   /** Display name shown to the user; answers refer to clusters by name, tools take the id */
   name?: string;
   k8sVersion: string;
-  nodeCount: number;
+  /** Absent when the nodes could not be read */
+  nodeCount?: number;
 };
 
 // One detected error, citable as its id (E1..En) in answers (§4).
