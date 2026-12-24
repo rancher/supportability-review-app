@@ -25,7 +25,7 @@ import { buildKubectlDigest } from '../utils/kubectl-digest';
 const DATE_FORMAT = 'date-format';
 const TIME_FORMAT = 'time-format';
 
-// How often the backend store health and the Vertex AI relay are polled
+// How often the backend store health and the Liz API relay are polled
 // for the banner.
 const HEALTH_REFRESH_MS = 30 * 1000;
 
@@ -33,12 +33,12 @@ const HEALTH_REFRESH_MS = 30 * 1000;
 // message instead of being sent to the model.
 const QUESTION_MAX_BYTES = 4096;
 
-// The Liz chat page: the header shows what the Vertex AI relay and the chat
+// The Liz chat page: the header shows what the Liz API relay and the chat
 // backend health are doing (§5.1), the digest view shows the evidence an answer
 // is grounded in (built live with kubectl reads), and the input sends questions:
 // it builds the live digest, prepares the prompt, and streams the completion
-// into the bubble. Vertex AI is configured in the Settings panel; the credentials
-// stay in a Secret that only the chat backend reads.
+// into the bubble. The Liz API is configured in the Settings panel; the API key
+// stays in a Secret that only the chat backend reads.
 export default {
   name: 'LizPage',
 
@@ -155,7 +155,7 @@ export default {
       }));
     },
 
-    // The header pill: backend store and Vertex AI relay states (§5.1),
+    // The header pill: backend store and Liz API relay states (§5.1),
     // muted until the first refresh answers
     pill() {
       if (this.schemaMissing) {
@@ -195,13 +195,13 @@ export default {
       if (this.unconfigured) {
         out.push(this.t('sr.liz.issue.notConfigured'));
       } else if (this.health.relay.error !== null) {
-        out.push(this.health.relay.error || this.t('sr.liz.issue.vertexAI'));
+        out.push(this.health.relay.error || this.t('sr.liz.issue.relay'));
       }
 
       return out;
     },
 
-    // The model of the settings, as the relay reports it; empty until it answers
+    // The model of the Liz API, as the relay reports it; empty until it answers
     model() {
       return this.health?.relay.model || '';
     },
@@ -219,7 +219,7 @@ export default {
       return this.questionBytes > QUESTION_MAX_BYTES;
     },
 
-    // §5.2: sending is possible unless Vertex AI is not configured. The prompt is
+    // §5.2: sending is possible unless the Liz API is not configured. The prompt is
     // grounded in the live digest built from kubectl reads; an over-long question is
     // caught here.
     canSend() {

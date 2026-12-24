@@ -1,7 +1,7 @@
 // The digest selection and model transport of the Liz chat: the Extension reads
 // the digest live with kubectl, selects the evidence for a question from it, and
-// asks Vertex AI through the relay of the chat backend, which holds the Google
-// credentials. The browser reaches the relay through the Rancher service proxy.
+// asks the Liz API through the relay of the chat backend, which holds the API
+// key. The browser reaches the relay through the Rancher service proxy.
 
 import { CHAT_BACKEND_URL, getJson } from './review-bundle';
 import {
@@ -99,7 +99,8 @@ export type ChatMessage = {
 // browser's own copy — it survives page changes inside the SPA and goes away
 // with a reload or logout, which is the privacy line: nothing is written to
 // storage, nothing leaves the browser except the question/history/digest sent
-// to Google Vertex AI through the relay of the chat backend.
+// to the Liz API, and from there to Google Vertex AI, through the relay of the
+// chat backend.
 export const conversation: ChatMessage[] = [];
 
 // The abort controllers of the answers currently streaming; Reset aborts them.
@@ -420,7 +421,7 @@ export function prepareAnswer(
 }
 
 // healthz always answers 200; the UI decides from the body (§5.1). It is about the
-// bundle store; fetchRelayStatus tells whether Vertex AI is configured.
+// bundle store; fetchRelayStatus tells whether the Liz API is configured and answers.
 export type ChatHealth = {
   ok: boolean;
   store: string;
@@ -431,7 +432,7 @@ export async function fetchChatHealth(): Promise<ChatHealth> {
   return getJson(`${CHAT_BACKEND_URL}healthz`);
 }
 
-// What the relay says about its settings. No model and no error means that Vertex AI is
+// What the relay says about its settings. No model and no error means that the Liz API is
 // not configured; an error with an empty text means that the relay does not answer.
 export type RelayStatus = {
   model: string;
@@ -450,7 +451,7 @@ async function relayErrorMessage(response: Response): Promise<string> {
   }
 }
 
-// fetchRelayStatus asks the relay for the model of the settings.
+// fetchRelayStatus asks the relay for the model of the Liz API.
 export async function fetchRelayStatus(): Promise<RelayStatus> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
