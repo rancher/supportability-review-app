@@ -7,15 +7,18 @@
 // Fetch failures become FetchFailed digest errors instead of silence: a cluster
 // the user cannot read must not be mistaken for a healthy one.
 
-import { ChatDigest, ChatDigestCluster, ChatDigestError, ChatDigestRancher } from './chat';
-import type { EomEol } from './helper-data';
+import { ChatDigest, ChatDigestCluster, ChatDigestError, ChatDigestRancher, SupportState } from './chat';
+import type { HelperData, OsMatrix } from './helper-data';
 import {
   EOL_CRITICAL_DAYS,
   EOL_WARNING_DAYS,
   KubernetesLifecycle,
   kubernetesLifecycle,
+  providerFor,
   rancherLifecycle
 } from './k8s-lifecycle';
+import { kubernetesSupport, rancherPatchVersion } from './k8s-support';
+import { checkNodeOs, OS_PROVIDER_LABELS } from './os-support';
 import { ACCEPT_JSON, KubectlError, KubectlGetArgs, requestKubectlResource } from './kubectl';
 
 export type KubectlDigestClusterInput = {
@@ -24,14 +27,24 @@ export type KubectlDigestClusterInput = {
   name?: string;
   /** Fallback Kubernetes version from the management cluster when nodes cannot be read */
   k8sVersion?: string;
+  /** `status.provider` of the management cluster, which tells hosted clusters apart, i.e. `eks` */
+  provider?: string;
 };
 
-// What the lifecycle rules need besides the clusters
-export type DigestLifecycleInput = {
-  /** The EOM/EOL dates the operator serves; undefined when they could not be read */
-  eomEol?: EomEol;
-  /** Why the dates could not be read */
-  error?: string;
+/** The helper data the lifecycle and support rules judge by */
+export const DIGEST_HELPER_DATA = [
+  'eom-eol',
+  'rancher2k8s',
+  'rke2-rancher-os-matrix',
+  'k3s-rancher-os-matrix'
+] as const;
+
+// What the lifecycle and support rules need besides the clusters
+export type DigestReferenceInput = {
+  /** What the operator serves; data that could not be read is left out */
+  data: Partial<HelperData>;
+  /** Why data is left out of `data`, by its name */
+  errors?: Record<string, string>;
   /** The running Rancher version, i.e. `v2.13.1` */
   rancherVersion?: string;
 };
@@ -89,6 +102,8 @@ const COMPONENTS: Record<string, string> = {
   RancherEol: 'lifecycle',
   RancherEolSoon: 'lifecycle',
   RancherEom: 'lifecycle',
+  KubernetesUnsupported: 'support-matrix',
+  NodeOsUnsupported: 'support-matrix',
   FetchFailed: 'detector',
   MoreErrors: 'detector'
 };
@@ -805,10 +820,91 @@ function lifecycleDates(lifecycle: KubernetesLifecycle | undefined): { eom?: str
   };
 }
 
-// Judges the Rancher release, and reports lifecycle inputs that could not be
+function addUnsupported(ctx: RuleContext, pattern: string, sample: string): void {
+  addObservation(
+    ctx.observations,
+    ctx.clusterId,
+    ctx.generatedAt,
+    pattern,
+    'warning',
+    undefined,
+    undefined,
+    sample,
+    ''
+  );
+}
+
+// Whether the running Rancher release supports the Kubernetes version and the
+// node operating systems. `nodes` is undefined when they could not be read.
+function applySupport(
+  ctx: RuleContext,
+  input: KubectlDigestClusterInput,
+  version: string,
+  nodes: any[] | undefined,
+  reference: DigestReferenceInput
+): ChatDigestCluster['rancherSupport'] {
+  const k8s = kubernetesSupport(
+    { kubernetesVersionRaw: version, status: { provider: input.provider } },
+    reference.rancherVersion,
+    reference.data.rancher2k8s || {}
+  );
+  const range = k8s.range ? `${k8s.range.min} to ${k8s.range.max}` : undefined;
+
+  if (k8s.state === 'unsupported') {
+    addUnsupported(
+      ctx,
+      'KubernetesUnsupported',
+      `Kubernetes ${version} is not supported by Rancher ${k8s.rancher}, which supports ${range}`
+    );
+  }
+
+  return {
+    kubernetes: k8s.state,
+    ...(range ? { kubernetesRange: range } : {}),
+    nodeOs: applyNodeOs(ctx, version, nodes, reference)
+  };
+}
+
+function applyNodeOs(
+  ctx: RuleContext,
+  version: string,
+  nodes: any[] | undefined,
+  reference: DigestReferenceInput
+): SupportState {
+  const provider = providerFor(version);
+  const rancher = rancherPatchVersion(reference.rancherVersion);
+  const matrices: Record<string, OsMatrix | undefined> = {
+    rke2: reference.data['rke2-rancher-os-matrix'],
+    k3s: reference.data['k3s-rancher-os-matrix']
+  };
+  const supported = rancher ? matrices[provider]?.[rancher] : undefined;
+
+  if (!supported || !nodes?.length) {
+    return 'unknown';
+  }
+  const { unsupported, unknown } = checkNodeOs(nodes, supported);
+
+  // The node names come last: a long list is what gets cut
+  for (const { name, release, nodeNames } of unsupported) {
+    const supports = supported[name] ? `supports ${supported[name].join(', ')}` : `does not support ${name}`;
+
+    addUnsupported(
+      ctx,
+      'NodeOsUnsupported',
+      `${name} ${release} on ${nodeNames.length} node(s): Rancher ${rancher} with ${OS_PROVIDER_LABELS[provider]} ${supports}; nodes ${nodeNames.join(', ')}`
+    );
+  }
+  if (unsupported.length) {
+    return 'unsupported';
+  }
+
+  return unknown.length ? 'unknown' : 'supported';
+}
+
+// Judges the Rancher release, and reports reference data that could not be
 // read so that a missing finding is not taken for a supported version.
 function collectRancher(
-  input: DigestLifecycleInput,
+  input: DigestReferenceInput,
   generatedAt: string
 ): { rancher?: ChatDigestRancher; observations: Observation[] } {
   const observations: Observation[] = [];
@@ -827,15 +923,23 @@ function collectRancher(
       ''
     );
 
-  if (!input.eomEol) {
-    fetchFailed(`EOM/EOL dates: ${input.error || 'not available'}`);
+  // One sample per reason: they usually fail together, and samples are capped
+  const missing = new Map<string, string[]>();
+
+  for (const name of DIGEST_HELPER_DATA) {
+    if (!input.data[name]) {
+      const reason = input.errors?.[name] || 'not available';
+
+      missing.set(reason, [...(missing.get(reason) || []), name]);
+    }
   }
+  missing.forEach((names, reason) => fetchFailed(`${names.join(', ')}: ${reason}`));
   if (!version) {
     fetchFailed('Rancher version: not available');
 
     return { observations };
   }
-  const lifecycle = rancherLifecycle(version, input.eomEol || {});
+  const lifecycle = rancherLifecycle(version, input.data['eom-eol'] || {});
 
   applyLifecycle(ctx, 'Rancher', version, lifecycle);
 
@@ -946,7 +1050,7 @@ function applySourceRule(
 
 async function collectCluster(
   input: KubectlDigestClusterInput,
-  eomEol: EomEol,
+  reference: DigestReferenceInput,
   generatedAt: string,
   signal?: AbortSignal
 ): Promise<{ cluster: ChatDigestCluster; observations: Observation[] }> {
@@ -961,6 +1065,7 @@ async function collectCluster(
   let version = fallbackVersion;
   // Stays undefined when the nodes cannot be read: 0 would be a false fact
   let nodeCount: number | undefined;
+  let nodes: any[] | undefined;
 
   outcomes.forEach((outcome, index) => {
     const source = sources[index];
@@ -991,17 +1096,19 @@ async function collectCluster(
     if (source.key === 'nodes') {
       version = meta.k8sVersion || fallbackVersion;
       nodeCount = meta.nodeCount ?? outcome.items.length;
+      nodes = outcome.items;
     }
   });
 
-  const lifecycle = kubernetesLifecycle(version, eomEol);
+  const lifecycle = kubernetesLifecycle(version, reference.data['eom-eol'] || {});
 
   applyLifecycle(ctx, 'Kubernetes', version, lifecycle);
 
   const cluster: ChatDigestCluster = {
     id: cut(clusterId),
     k8sVersion: cut(version),
-    ...lifecycleDates(lifecycle)
+    ...lifecycleDates(lifecycle),
+    rancherSupport: applySupport(ctx, input, version, nodes, reference)
   };
 
   if (nodeCount !== undefined) {
@@ -1234,7 +1341,7 @@ async function mapLimited<T, R>(items: T[], concurrency: number, fn: MapRunner<T
 // failures become FetchFailed errors; the digest itself is always produced.
 export async function buildKubectlDigest(
   clusters: KubectlDigestClusterInput[],
-  lifecycle: DigestLifecycleInput,
+  reference: DigestReferenceInput,
   signal?: AbortSignal
 ): Promise<ChatDigest> {
   if (signal?.aborted) {
@@ -1254,14 +1361,14 @@ export async function buildKubectlDigest(
 
   const ids = [...inputs.keys()].sort();
   const results = await mapLimited(ids, DIGEST_CLUSTER_CONCURRENCY, (id) =>
-    collectCluster(inputs.get(id) as KubectlDigestClusterInput, lifecycle.eomEol || {}, generatedAt, signal)
+    collectCluster(inputs.get(id) as KubectlDigestClusterInput, reference, generatedAt, signal)
   );
 
   if (signal?.aborted) {
     throw new KubectlError('cancelled', 'digest generation was cancelled');
   }
 
-  const { rancher, observations } = collectRancher(lifecycle, generatedAt);
+  const { rancher, observations } = collectRancher(reference, generatedAt);
   const clusterEntries: ChatDigestCluster[] = [];
 
   for (const result of results) {
