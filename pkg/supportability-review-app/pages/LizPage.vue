@@ -4,6 +4,7 @@ import Loading from '@shell/components/Loading';
 import { filterOnlyKubernetesClusters } from '@shell/utils/cluster';
 import { Banner } from '@components/Banner';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
+import LizMarkdown from '../components/LizMarkdown.vue';
 import LizSettingsPanel from '../components/LizSettingsPanel.vue';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
 import { DEFAULT_HEALTH_SETTINGS, loadHealthSettings } from '../utils/health-settings';
@@ -49,6 +50,7 @@ export default {
     Loading,
     Banner,
     LizDigestPanel,
+    LizMarkdown,
     LizSettingsPanel
   },
 
@@ -551,7 +553,8 @@ export default {
             {{ t('sr.liz.intro') }}
           </div>
           <div v-for="(m, i) in messages" :key="i" class="liz-msg" :class="m.role">
-            <div class="liz-msg-content" :class="{ empty: !m.content }">{{ m.content }}</div>
+            <LizMarkdown v-if="m.role === 'assistant' && m.content" :content="m.content" />
+            <div v-else-if="m.content" class="liz-msg-content">{{ m.content }}</div>
             <div v-if="m.streaming" class="liz-msg-stage" data-testid="sr-liz-stage">
               <i class="icon icon-spinner icon-spin" />
               {{ stageLabel(m.approvals?.length ? 'approval' : m.stage) }}
@@ -770,12 +773,8 @@ export default {
       }
 
       .liz-msg-content {
-        // The answer is streamed text, newlines and all (§5.3 delta).
+        // The question as it was typed; an answer is markdown (LizMarkdown).
         white-space: pre-wrap;
-
-        &.empty {
-          display: none;
-        }
       }
 
       .liz-msg-stage {
