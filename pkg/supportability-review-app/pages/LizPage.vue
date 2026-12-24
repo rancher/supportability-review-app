@@ -514,6 +514,16 @@ export default {
       <LizSettingsPanel v-if="showSettings" @saved="refreshHealth" @close="showSettings = false" />
 
       <div class="liz-body">
+        <div class="liz-evidence">
+          <LizDigestPanel
+            :digest="digest"
+            :loading="digestLoading"
+            :error="digestError"
+            :cluster-names="clusterNames"
+            :date-format="dateTimeFormat"
+            @retry="retryDigest" />
+        </div>
+
         <div class="liz-messages" data-testid="sr-liz-messages">
           <div class="liz-msg assistant" data-testid="sr-liz-intro">
             {{ t('sr.liz.intro') }}
@@ -583,16 +593,6 @@ export default {
               </div>
             </details>
           </div>
-        </div>
-
-        <div class="liz-evidence">
-          <LizDigestPanel
-            :digest="digest"
-            :loading="digestLoading"
-            :error="digestError"
-            :cluster-names="clusterNames"
-            :date-format="dateTimeFormat"
-            @retry="retryDigest" />
         </div>
       </div>
 
