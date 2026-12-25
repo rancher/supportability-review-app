@@ -49,8 +49,10 @@ export const KUBERNETES_NOTES_TOOL = {
       'kubernetes: the urgent upgrade notes and the deprecations of the official changelog, patch releases included, and ' +
       'the deprecations and removals of the release announcement; they apply to RKE2 and K3s too. ' +
       'rke2 and k3s: the notes and warnings in the release notes of the distribution, with the releases that have them, ' +
-      'and the changes of the first release of the minor version; the changes of the patch releases are not included. ' +
-      'Without version it lists the versions that have notes, newest first.',
+      'the changes of the first release of the minor version, and the etcd version in each release; ' +
+      'the changes of the patch releases are not included. ' +
+      'Without version it lists the minor versions that have notes, newest first, each with its newest release of that product, ' +
+      'which an upgrade should start from and go to.',
     parameters: {
       type: 'object',
       properties: {
@@ -174,6 +176,11 @@ async function readReleaseNotes(version: string, args: any, signal?: AbortSignal
   return `Release notes of Rancher ${note.version}, published ${note.published_at.slice(0, 10)}\nSource: ${note.url}\n\n${note.content}`;
 }
 
+// An older Liz API does not send the newest release
+function listMinorVersion({ version, latest }: { version: string; latest?: string }): string {
+  return latest ? `${version} (newest release: ${latest})` : version;
+}
+
 async function readKubernetesNotes(version: string, args: any, signal?: AbortSignal): Promise<string> {
   const product = String(args.product || 'kubernetes').toLowerCase();
 
@@ -186,7 +193,7 @@ async function readKubernetesNotes(version: string, args: any, signal?: AbortSig
     const { data } = await getNotes(`upgrade-notes/${product}`, signal);
 
     return data.length
-      ? data.map((note: any) => note.version).join('\n')
+      ? data.map(listMinorVersion).join('\n')
       : `error: no upgrade notes of ${name} have been collected yet`;
   }
   // The digest has versions such as v1.35.4+rke2r1, and the notes are per minor version
