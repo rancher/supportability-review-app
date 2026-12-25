@@ -422,19 +422,6 @@ sr:
     reset: Reset Chat
     resetTooltip: Clear this conversation and start over
     intro: Ask Liz about your cluster. Above is the evidence digest that will be sent along with the question.
-    settings:
-      button: Settings
-      title: Liz API Settings
-      endpoint: Endpoint
-      endpointInvalid: The endpoint must be a plain URL that starts with https://.
-      endpointInsecure: This endpoint is not encrypted. The API key, your questions and the cluster data can be read on the way. Use https:// except for tests.
-      secret: API Key Secret
-      secretHint: The Secret of the local cluster that holds the API key you received for Liz. These settings are shared by every user. Clear Endpoint and API Key Secret to stop using the Liz API.
-      incomplete: Set both Endpoint and API Key Secret, or clear both to stop using the Liz API.
-      secretsFailed: 'The secrets of the local cluster could not be listed: { error }'
-      loadFailed: 'The settings could not be read: { error }'
-      saveFailed: 'Failed to save the settings: { error }'
-      saved: Saved
     send: Send
     input:
       placeholder: Ask Liz a question (sent to the Liz API)...
@@ -470,7 +457,7 @@ sr:
       checking: Checking...
     issue:
       store: The bundle store cannot be reached
-      notConfigured: The Liz API is not configured. Set it in Settings
+      notConfigured: The Liz API is not configured. Set the API endpoint and the API key Secret in the chart of the Supportability Review Operator
       relay: The Liz API relay does not answer. The operator may need an update
     egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs and the ConfigMaps you allow, are sent to the Liz API, which passes them on to an external AI service.'
     digest:
