@@ -5,14 +5,14 @@
 
 import { KubectlApprovalRequest, KubectlApprover } from './kubectl';
 import type { AnonymousAuth, ArgMatch } from './control-plane-args';
-import { CHAT_BACKEND_URL, getJson } from './review-bundle';
+import { CHAT_BACKEND_URL, getJson, relayErrorMessage } from './review-bundle';
 import {
   executeKubectlToolCall,
   KUBECTL_API_RESOURCES_TOOL,
   KUBECTL_GET_TOOL,
-  KUBECTL_LOGS_TOOL,
-  KubectlToolCall
+  KUBECTL_LOGS_TOOL
 } from './kubectl-tool';
+import { executeReleaseNotesToolCall, RELEASE_NOTES_TOOL, RELEASE_NOTES_TOOL_NAME } from './release-notes-tool';
 
 // The §5.2 history caps. The prompt trims the conversation to these limits and
 // reports the cut in meta.truncated.
@@ -36,7 +36,7 @@ const TOOL_LIMIT_PROMPT =
 // §6.3 system prompt. The answer follows the language of the latest question;
 // the refusal sentence is quoted in English and translated by the model.
 const SYSTEM_PROMPT =
-  'Answer using facts from the digest and from kubectl_get, kubectl_logs and kubectl_api_resources tool results. ' +
+  'Answer using facts from the digest and from kubectl_get, kubectl_logs, kubectl_api_resources and rancher_release_notes tool results. ' +
   'Use kubectl_get to read live cluster resources when the digest does not answer the question, ' +
   'for example to count pods. Pass the cluster id from the digest clusters list (the id field, not the display name). ' +
   'Use kubectl_logs to read logs of a pod when diagnosing a failing workload; specify namespace and pod, ' +
@@ -52,11 +52,19 @@ const SYSTEM_PROMPT =
   'of a cluster; "unknown" means it could not be judged, not that it is supported. ' +
   'controlPlaneArgs says whether the kube-apiserver accepts anonymous requests, and whether the control plane components ' +
   'are started with the same cluster and service CIDR; "unknown" again means not judged, as on clusters other than RKE2. ' +
+  'When the question is about upgrading Rancher, or about what changed in a Rancher version, read rancher_release_notes ' +
+  'and do not answer from memory. First list the versions. Rancher is upgraded one minor version at a time, so then read, ' +
+  'together in one reply, the .0 release of every minor version after the running one up to the target, and the target version itself. ' +
+  'If the question names no target, use the newest patch release of the next minor version and say so. ' +
+  'Report what matters for these clusters: compare the behavior changes, known issues, upgrade requirements and ' +
+  'supported Kubernetes versions with the digest, and check with the kubectl tools whether an affected feature is in use. ' +
+  'Name the version each point comes from and link the Source URL of the release notes you used. ' +
+  'If the release notes of a version cannot be read, say that you could not check that version. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
   'answer without it and say that you could not check it. ' +
   'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
   'and answer as soon as you have enough. ' +
-  'When neither gives a basis, say "I cannot determine from the detected errors", in the language of your answer. ' +
+  'When none of these gives a basis, say "I cannot determine from the detected errors", in the language of your answer. ' +
   'Cite errors with their E<id>. ' +
   'Answer in the language of the latest user question, whatever the language of the digest, the tool results ' +
   'and the earlier conversation. Do not translate resource names, log lines, error messages or E<id> citations.';
@@ -86,12 +94,12 @@ export type LlmChatRequest = {
   messages: LlmChatMessage[];
   stream: boolean;
   temperature: number;
-  /** Tool definitions; CHAT_TOOLS carries kubectl_get, kubectl_logs and kubectl_api_resources */
+  /** Tool definitions; CHAT_TOOLS carries the kubectl tools and rancher_release_notes */
   tools?: any[];
 };
 
 /** The tools the Liz chat attaches to LlmChatRequest.tools */
-export const CHAT_TOOLS = [KUBECTL_GET_TOOL, KUBECTL_LOGS_TOOL, KUBECTL_API_RESOURCES_TOOL];
+export const CHAT_TOOLS = [KUBECTL_GET_TOOL, KUBECTL_LOGS_TOOL, KUBECTL_API_RESOURCES_TOOL, RELEASE_NOTES_TOOL];
 
 /** A read that waits for the user, shown under the answer that asked for it */
 export type PendingApproval = KubectlApprovalRequest & {
@@ -492,18 +500,6 @@ export type RelayStatus = {
   error: string | null;
 };
 
-// The reason in an error answer of the relay, in the format of the OpenAI API. Empty when
-// something else answered, such as the proxy or an operator without the relay.
-async function relayErrorMessage(response: Response): Promise<string> {
-  try {
-    const message = (await response.json())?.error?.message;
-
-    return typeof message === 'string' ? message : '';
-  } catch {
-    return '';
-  }
-}
-
 // fetchRelayStatus asks the relay for the model of the Liz API.
 export async function fetchRelayStatus(): Promise<RelayStatus> {
   const controller = new AbortController();
@@ -661,9 +657,8 @@ export function createApprover(message: ChatMessage, signal: AbortSignal): Kubec
 
 // streamChatAnswer streams the chat/completions responses of the relay through
 // the browser fetch and relays each content delta to onDelta. It runs a tool loop:
-// when the model returns tool_calls, each kubectl_get, kubectl_logs or
-// kubectl_api_resources call is executed (only against allowedClusterIds), the
-// results are appended as tool messages, and the completion is requested again
+// when the model returns tool_calls, each call is executed (the kubectl ones only
+// against allowedClusterIds), the results are appended as tool messages, and the completion is requested again
 // until a final answer streams or the tool limits ask for one. It returns
 // the finish_reason of the final response (or stop when the endpoint closes
 // without one) and throws a ChatError with the §5.3 code on failure or timeout.
@@ -907,17 +902,13 @@ export async function streamChatAnswer(
         tool_calls: normalizedToolCalls
       });
 
-      const toolCallInputs: KubectlToolCall[] = normalizedToolCalls.map((call) => ({
-        name: call.function.name,
-        arguments: call.function.arguments
-      }));
+      const runTool = (call: { name: string; arguments: string }): Promise<string> =>
+        call.name === RELEASE_NOTES_TOOL_NAME
+          ? executeReleaseNotesToolCall(call.arguments, controller.signal)
+          : executeKubectlToolCall(call, allowedClusterIds, controller.signal, approveUntimed);
       const results = await Promise.all(
         // Every call needs a result, the ones over the limit as well
-        toolCallInputs.map((toolCall, index) =>
-          index < allowedCalls
-            ? executeKubectlToolCall(toolCall, allowedClusterIds, controller.signal, approveUntimed)
-            : TOOL_LIMIT_RESULT
-        )
+        normalizedToolCalls.map((call, index) => (index < allowedCalls ? runTool(call.function) : TOOL_LIMIT_RESULT))
       );
 
       if (controller.signal.aborted) {

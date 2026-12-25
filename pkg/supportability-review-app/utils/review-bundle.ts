@@ -95,3 +95,15 @@ export async function createHealthCheckBundle(
 
   return bundle.save();
 }
+
+// The reason in an error answer of the relay, in the format of the OpenAI API. Empty when
+// something else answered, such as the proxy or an operator without the relay.
+export async function relayErrorMessage(response: Response): Promise<string> {
+  try {
+    const message = (await response.json())?.error?.message;
+
+    return typeof message === 'string' ? message : '';
+  } catch {
+    return '';
+  }
+}
