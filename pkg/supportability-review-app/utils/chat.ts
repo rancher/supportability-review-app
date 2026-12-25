@@ -12,7 +12,7 @@ import {
   KUBECTL_GET_TOOL,
   KUBECTL_LOGS_TOOL
 } from './kubectl-tool';
-import { executeReleaseNotesToolCall, RELEASE_NOTES_TOOL, RELEASE_NOTES_TOOL_NAME } from './release-notes-tool';
+import { executeNotesToolCall, isNotesTool, KUBERNETES_NOTES_TOOL, RELEASE_NOTES_TOOL } from './release-notes-tool';
 
 // The §5.2 history caps. The prompt trims the conversation to these limits and
 // reports the cut in meta.truncated.
@@ -36,7 +36,8 @@ const TOOL_LIMIT_PROMPT =
 // §6.3 system prompt. The answer follows the language of the latest question;
 // the refusal sentence is quoted in English and translated by the model.
 const SYSTEM_PROMPT =
-  'Answer using facts from the digest and from kubectl_get, kubectl_logs, kubectl_api_resources and rancher_release_notes tool results. ' +
+  'Answer using facts from the digest and from kubectl_get, kubectl_logs, kubectl_api_resources, ' +
+  'rancher_release_notes and kubernetes_upgrade_notes tool results. ' +
   'Use kubectl_get to read live cluster resources when the digest does not answer the question, ' +
   'for example to count pods. Pass the cluster id from the digest clusters list (the id field, not the display name). ' +
   'Use kubectl_logs to read logs of a pod when diagnosing a failing workload; specify namespace and pod, ' +
@@ -58,8 +59,17 @@ const SYSTEM_PROMPT =
   'If the question names no target, use the newest patch release of the next minor version and say so. ' +
   'Report what matters for these clusters: compare the behavior changes, known issues, upgrade requirements and ' +
   'supported Kubernetes versions with the digest, and check with the kubectl tools whether an affected feature is in use. ' +
-  'Name the version each point comes from and link the Source URL of the release notes you used. ' +
-  'If the release notes of a version cannot be read, say that you could not check that version. ' +
+  'Name the version each point comes from and link the source URLs of the notes you used. ' +
+  'When the question is about upgrading Kubernetes, RKE2 or K3s, or about what changed in a Kubernetes version, read ' +
+  'kubernetes_upgrade_notes and do not answer from memory. First list the versions. Kubernetes is upgraded one minor version ' +
+  'at a time as well, so then read, together in one reply, every minor version after the running one up to the target; ' +
+  'for an upgrade within one minor version read that version. If the question names no target, use the next minor version and say so. ' +
+  'Leave out notes that do not concern the operation of these clusters, such as those for developers of scheduler plugins ' +
+  'or Go libraries, and check with the kubectl tools whether a deprecated or removed feature is in use. ' +
+  'Check in rancher_release_notes that the running Rancher version supports the target Kubernetes version. ' +
+  'For RKE2 and K3s clusters, say that you could not check the release notes of RKE2 or K3s themselves. ' +
+  'When a Rancher upgrade needs a newer Kubernetes version on a cluster, read kubernetes_upgrade_notes for that cluster too. ' +
+  'If the notes of a version cannot be read, say that you could not check that version. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
   'answer without it and say that you could not check it. ' +
   'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
@@ -94,12 +104,18 @@ export type LlmChatRequest = {
   messages: LlmChatMessage[];
   stream: boolean;
   temperature: number;
-  /** Tool definitions; CHAT_TOOLS carries the kubectl tools and rancher_release_notes */
+  /** Tool definitions; CHAT_TOOLS carries the kubectl tools and the notes tools */
   tools?: any[];
 };
 
 /** The tools the Liz chat attaches to LlmChatRequest.tools */
-export const CHAT_TOOLS = [KUBECTL_GET_TOOL, KUBECTL_LOGS_TOOL, KUBECTL_API_RESOURCES_TOOL, RELEASE_NOTES_TOOL];
+export const CHAT_TOOLS = [
+  KUBECTL_GET_TOOL,
+  KUBECTL_LOGS_TOOL,
+  KUBECTL_API_RESOURCES_TOOL,
+  RELEASE_NOTES_TOOL,
+  KUBERNETES_NOTES_TOOL
+];
 
 /** A read that waits for the user, shown under the answer that asked for it */
 export type PendingApproval = KubectlApprovalRequest & {
@@ -903,8 +919,8 @@ export async function streamChatAnswer(
       });
 
       const runTool = (call: { name: string; arguments: string }): Promise<string> =>
-        call.name === RELEASE_NOTES_TOOL_NAME
-          ? executeReleaseNotesToolCall(call.arguments, controller.signal)
+        isNotesTool(call.name)
+          ? executeNotesToolCall(call, controller.signal)
           : executeKubectlToolCall(call, allowedClusterIds, controller.signal, approveUntimed);
       const results = await Promise.all(
         // Every call needs a result, the ones over the limit as well
