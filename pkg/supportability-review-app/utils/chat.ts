@@ -67,7 +67,9 @@ const SYSTEM_PROMPT =
   'Leave out notes that do not concern the operation of these clusters, such as those for developers of scheduler plugins ' +
   'or Go libraries, and check with the kubectl tools whether a deprecated or removed feature is in use. ' +
   'Check in rancher_release_notes that the running Rancher version supports the target Kubernetes version. ' +
-  'For RKE2 and K3s clusters, say that you could not check the release notes of RKE2 or K3s themselves. ' +
+  'For RKE2 and K3s clusters, read the notes of that product in the same reply too, for the same versions and also for the ' +
+  'running minor version: what must be done before the upgrade can be in the notes of the version to leave, ' +
+  'such as a patch release to install first. Compare the releases a note names with the running and the target release. ' +
   'When a Rancher upgrade needs a newer Kubernetes version on a cluster, read kubernetes_upgrade_notes for that cluster too. ' +
   'If the notes of a version cannot be read, say that you could not check that version. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +

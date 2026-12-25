@@ -1,5 +1,5 @@
 // The LLM-facing rancher_release_notes and kubernetes_upgrade_notes tools: the
-// Rancher release notes and the Kubernetes upgrade notes the Liz API collects,
+// Rancher release notes and the Kubernetes, RKE2 and K3s upgrade notes the Liz API collects,
 // read through the relay of the chat backend. The browser and the clusters need
 // no access to GitHub or the documentation sites for them.
 
@@ -36,18 +36,27 @@ export const RELEASE_NOTES_TOOL = {
 
 export const KUBERNETES_NOTES_TOOL_NAME = 'kubernetes_upgrade_notes';
 
+const KUBERNETES_NOTES_PRODUCTS: Record<string, string> = { kubernetes: 'Kubernetes', rke2: 'RKE2', k3s: 'K3s' };
+
 export const KUBERNETES_NOTES_TOOL = {
   type: 'function',
   function: {
     name: KUBERNETES_NOTES_TOOL_NAME,
     description:
-      'Read what to know before upgrading to one Kubernetes minor version: the urgent upgrade notes and the ' +
-      'deprecations of the official changelog, patch releases included, and the deprecations and removals of the ' +
-      'release announcement. Without version it lists the versions that have notes, newest first. ' +
-      'It covers upstream Kubernetes, which RKE2 and K3s are built on, but not the changes of RKE2 and K3s themselves.',
+      'Read the upgrade notes of one Kubernetes minor version, from one product. ' +
+      'kubernetes: the urgent upgrade notes and the deprecations of the official changelog, patch releases included, and ' +
+      'the deprecations and removals of the release announcement; they apply to RKE2 and K3s too. ' +
+      'rke2 and k3s: the notes and warnings in the release notes of the distribution, with the releases that have them, ' +
+      'and the changes of the first release of the minor version; the changes of the patch releases are not included. ' +
+      'Without version it lists the versions that have notes, newest first.',
     parameters: {
       type: 'object',
       properties: {
+        product: {
+          type: 'string',
+          enum: Object.keys(KUBERNETES_NOTES_PRODUCTS),
+          description: 'Whose notes to read; default kubernetes.'
+        },
         version: {
           type: 'string',
           description:
@@ -90,13 +99,20 @@ async function readReleaseNotes(version: string, args: any, signal?: AbortSignal
   return `Release notes of Rancher ${note.version}, published ${note.published_at.slice(0, 10)}\nSource: ${note.url}\n\n${note.content}`;
 }
 
-async function readKubernetesNotes(version: string, signal?: AbortSignal): Promise<string> {
+async function readKubernetesNotes(version: string, args: any, signal?: AbortSignal): Promise<string> {
+  const product = String(args.product || 'kubernetes').toLowerCase();
+
+  if (!Object.hasOwn(KUBERNETES_NOTES_PRODUCTS, product)) {
+    return `error: product must be one of ${Object.keys(KUBERNETES_NOTES_PRODUCTS).join(', ')}`;
+  }
+  const name = KUBERNETES_NOTES_PRODUCTS[product];
+
   if (!version) {
-    const { data } = await getNotes('upgrade-notes/kubernetes', signal);
+    const { data } = await getNotes(`upgrade-notes/${product}`, signal);
 
     return data.length
       ? data.map((note: any) => note.version).join('\n')
-      : 'error: no Kubernetes upgrade notes have been collected yet';
+      : `error: no upgrade notes of ${name} have been collected yet`;
   }
   // The digest has versions such as v1.35.4+rke2r1, and the notes are per minor version
   const minor = /^v?(\d+\.\d+)(?:\.\d+(?:[-+].*)?)?$/.exec(version)?.[1];
@@ -104,9 +120,9 @@ async function readKubernetesNotes(version: string, signal?: AbortSignal): Promi
   if (!minor) {
     return 'error: version must be a Kubernetes minor version such as v1.36';
   }
-  const note = await getNotes(`upgrade-notes/kubernetes/v${minor}`, signal);
+  const note = await getNotes(`upgrade-notes/${product}/v${minor}`, signal);
 
-  return `Upgrade notes of Kubernetes ${note.version}\nSources: ${note.urls.join(' ')}\n\n${note.content}`;
+  return `Upgrade notes of ${name} ${note.version}\nSources: ${note.urls.join(' ')}\n\n${note.content}`;
 }
 
 export function isNotesTool(name: string): boolean {
@@ -132,7 +148,7 @@ export async function executeNotesToolCall(
 
   try {
     return call.name === KUBERNETES_NOTES_TOOL_NAME
-      ? await readKubernetesNotes(version, signal)
+      ? await readKubernetesNotes(version, args, signal)
       : await readReleaseNotes(version, args, signal);
   } catch (err: any) {
     return `error: ${err?.message || String(err)}`;
