@@ -34,7 +34,7 @@ const PROBE_TIMEOUT_MS = 5 * 1000;
 // Bounds on the tool loop so a model that keeps reading cannot run it forever.
 // At the limit the model is told to answer with what it has read. Gemini looks
 // at many resources at once for a broad question and has room for the results.
-const TOOL_LIMITS = { rounds: 10, calls: 40 };
+const TOOL_LIMITS = { rounds: 20, calls: 80 };
 const TOOL_LIMIT_RESULT = 'Not executed: the tool call limit of this answer is reached.';
 const TOOL_LIMIT_PROMPT =
   'The tool call limit of this answer is reached and no more tools are available. ' +
