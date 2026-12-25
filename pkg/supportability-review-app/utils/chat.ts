@@ -12,7 +12,13 @@ import {
   KUBECTL_GET_TOOL,
   KUBECTL_LOGS_TOOL
 } from './kubectl-tool';
-import { executeNotesToolCall, isNotesTool, KUBERNETES_NOTES_TOOL, RELEASE_NOTES_TOOL } from './release-notes-tool';
+import {
+  executeNotesToolCall,
+  isNotesTool,
+  KUBERNETES_NOTES_TOOL,
+  LONGHORN_NOTES_TOOL,
+  RELEASE_NOTES_TOOL
+} from './release-notes-tool';
 
 // The §5.2 history caps. The prompt trims the conversation to these limits and
 // reports the cut in meta.truncated.
@@ -37,7 +43,7 @@ const TOOL_LIMIT_PROMPT =
 // the refusal sentence is quoted in English and translated by the model.
 const SYSTEM_PROMPT =
   'Answer using facts from the digest and from kubectl_get, kubectl_logs, kubectl_api_resources, ' +
-  'rancher_release_notes and kubernetes_upgrade_notes tool results. ' +
+  'rancher_release_notes, kubernetes_upgrade_notes and longhorn_upgrade_notes tool results. ' +
   'Use kubectl_get to read live cluster resources when the digest does not answer the question, ' +
   'for example to count pods. Pass the cluster id from the digest clusters list (the id field, not the display name). ' +
   'Use kubectl_logs to read logs of a pod when diagnosing a failing workload; specify namespace and pod, ' +
@@ -71,6 +77,17 @@ const SYSTEM_PROMPT =
   'running minor version: what must be done before the upgrade can be in the notes of the version to leave, ' +
   'such as a patch release to install first. Compare the releases a note names with the running and the target release. ' +
   'When a Rancher upgrade needs a newer Kubernetes version on a cluster, read kubernetes_upgrade_notes for that cluster too. ' +
+  'When the question is about upgrading Longhorn, or about what changed in a Longhorn version, read longhorn_upgrade_notes ' +
+  'and do not answer from memory. First list the versions, and read with the kubectl tools the running Longhorn version ' +
+  '(the image tag of the longhorn-manager DaemonSet, usually in longhorn-system) and whether volumes use the V2 Data Engine ' +
+  '(spec.dataEngine of volumes.longhorn.io). Longhorn is upgraded one minor version at a time and cannot be downgraded, ' +
+  'so then read, together in one reply, the newest patch release of the running minor version and of every minor version between, ' +
+  'and the target version itself. If the question names no target, use the newest patch release of the next minor version and say so. ' +
+  'The required Kubernetes version can differ between patch releases of one minor version: compare it with the cluster for every step, ' +
+  'even if the chart allows the installation. When the notes of two versions disagree, follow those released later and say so. ' +
+  'Leave out V2 Data Engine notes when no volume uses it. Say that the volume engines are upgraded after Longhorn Manager. ' +
+  'When Longhorn is installed as a Rancher app, tell the user to check that the target version is offered there, since the ' +
+  'catalog can lack the newest versions. ' +
   'If the notes of a version cannot be read, say that you could not check that version. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
   'answer without it and say that you could not check it. ' +
@@ -116,7 +133,8 @@ export const CHAT_TOOLS = [
   KUBECTL_LOGS_TOOL,
   KUBECTL_API_RESOURCES_TOOL,
   RELEASE_NOTES_TOOL,
-  KUBERNETES_NOTES_TOOL
+  KUBERNETES_NOTES_TOOL,
+  LONGHORN_NOTES_TOOL
 ];
 
 /** A read that waits for the user, shown under the answer that asked for it */
