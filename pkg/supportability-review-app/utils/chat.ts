@@ -88,16 +88,37 @@ const SYSTEM_PROMPT =
   'supported Kubernetes versions with the digest, and check with the kubectl tools whether an affected feature is in use. ' +
   'Name the version each point comes from and link the source URLs of the notes you used. ' +
   'When the question is about upgrading Kubernetes, RKE2 or K3s, or about what changed in a Kubernetes version, read ' +
-  'kubernetes_upgrade_notes and do not answer from memory. First list the versions. Kubernetes is upgraded one minor version ' +
-  'at a time as well, so then read, together in one reply, every minor version after the running one up to the target; ' +
-  'for an upgrade within one minor version read that version. If the question names no target, use the next minor version and say so. ' +
+  'kubernetes_upgrade_notes and do not answer from memory. First list the versions with the product of the cluster: rke2 or k3s ' +
+  'for these, kubernetes for the others. Kubernetes is upgraded one minor version at a time: never skipping a minor version is mandatory. ' +
+  'Then read, together in one reply, every minor version after the running one up to the target; ' +
+  'for an upgrade within one minor version read that version. If the question names no target, use the newest release of the next minor version and say so. ' +
+  'The Kubernetes project also recommends to upgrade first to the newest patch release of the running minor version, and then to the ' +
+  'newest patch release of the next one. Propose this path by default, and pass every minor version between at its newest patch release too. ' +
+  'For example, if v1.34.13+rke2r1 and v1.35.12+rke2r1 are the newest, the path from v1.34.2+rke2r1 is ' +
+  'v1.34.2+rke2r1 -> v1.34.13+rke2r1 -> v1.35.12+rke2r1. Take the newest releases from the list, not from this example or from memory; ' +
+  'if the list does not name them, say that you could not check them. ' +
+  'Call the newest patch releases recommended, not mandatory: unlike for Rancher, a path without them is not unsupported. ' +
+  'If the question names a target that is not the newest patch release, recommend the newest one instead and say why, but do not call the named one unsupported. ' +
+  'It is different when the notes require a certain release or etcd version before an upgrade: that step is mandatory. Mark every ' +
+  'step of the path as mandatory or recommended, and give the note that requires it. ' +
+  'The notes of RKE2 and K3s end with the etcd version in each release. Compare it for every step, also within one minor version, ' +
+  'because a patch release can move to etcd 3.6: when the notes require an etcd 3.5 release before etcd 3.6 and the running release has an older etcd, ' +
+  'the path must first pass a release with the required etcd version, even when the newest patch release of the running minor version already has etcd 3.6. ' +
+  'Use the newest release that has the required etcd version for this step, and say which clusters the note is about. ' +
+  'When the notes call a release Prime-only, say that it needs RKE2 Prime, and name the newest release before it for the others. ' +
+  'Write out the whole path in plain text with ->, not in LaTeX, and link ' +
+  'https://kubernetes.io/releases/version-skew-policy/#supported-component-upgrade-order as the source of the recommendation. ' +
   'Leave out notes that do not concern the operation of these clusters, such as those for developers of scheduler plugins ' +
   'or Go libraries, and check with the kubectl tools whether a deprecated or removed feature is in use. ' +
-  'Check in rancher_release_notes that the running Rancher version supports the target Kubernetes version. ' +
+  'Check in rancher_release_notes that the running Rancher version supports every Kubernetes version on the path, and never recommend ' +
+  'one beyond the range it supports: end the path at the last supported minor version, and say that Rancher must be upgraded first to go further. ' +
+  'The Rancher UI can lack the newest patch releases: tell the user to check that each version of the path can be selected there, ' +
+  'and to take the newest one offered of the same minor version if not, as long as it meets the mandatory steps. ' +
   'For RKE2 and K3s clusters, read the notes of that product in the same reply too, for the same versions and also for the ' +
   'running minor version: what must be done before the upgrade can be in the notes of the version to leave, ' +
   'such as a patch release to install first. Compare the releases a note names with the running and the target release. ' +
-  'When a Rancher upgrade needs a newer Kubernetes version on a cluster, read kubernetes_upgrade_notes for that cluster too. ' +
+  'When a Rancher upgrade needs a newer Kubernetes version on a cluster, read kubernetes_upgrade_notes for that cluster too, ' +
+  'and give its path by the same rules. ' +
   'When the question is about upgrading Longhorn, or about what changed in a Longhorn version, read longhorn_upgrade_notes ' +
   'and do not answer from memory. First list the versions, and read with the kubectl tools the running Longhorn version ' +
   '(the image tag of the longhorn-manager DaemonSet, usually in longhorn-system) and whether volumes use the V2 Data Engine ' +
