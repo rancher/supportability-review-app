@@ -5,7 +5,6 @@ import { filterOnlyKubernetesClusters } from '@shell/utils/cluster';
 import { Banner } from '@components/Banner';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
 import LizMarkdown from '../components/LizMarkdown.vue';
-import LizSettingsPanel from '../components/LizSettingsPanel.vue';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
 import { DEFAULT_HEALTH_SETTINGS, loadHealthSettings } from '../utils/health-settings';
 import {
@@ -41,8 +40,8 @@ const QUESTION_MAX_BYTES = 4096;
 // backend health are doing (§5.1), the digest view shows the evidence an answer
 // is grounded in (built live with kubectl reads), and the input sends questions:
 // it builds the live digest, prepares the prompt, and streams the completion
-// into the bubble. The Liz API is configured in the Settings panel; the API key
-// stays in a Secret that only the chat backend reads.
+// into the bubble. The Liz API is configured in the chart of the operator; the API
+// key stays in a Secret that only the chat backend reads.
 export default {
   name: 'LizPage',
 
@@ -50,14 +49,12 @@ export default {
     Loading,
     Banner,
     LizDigestPanel,
-    LizMarkdown,
-    LizSettingsPanel
+    LizMarkdown
   },
 
   data() {
     return {
       schemaMissing: false,
-      showSettings: false,
       // backend store health plus the relay status: null until
       // the first refresh
       health: null,
@@ -328,7 +325,7 @@ export default {
 
         const relay = await fetchRelayStatus();
 
-        // A newer refresh may have been started by a change of the settings
+        // A newer refresh may have been started meanwhile
         if (request !== this.healthRequest) {
           return;
         }
@@ -514,15 +511,6 @@ export default {
           <i class="icon icon-refresh" />
           {{ t('sr.liz.reset') }}
         </button>
-        <button
-          v-if="!schemaMissing"
-          type="button"
-          class="btn role-secondary btn-sm"
-          data-testid="sr-liz-settings-toggle"
-          @click="showSettings = !showSettings">
-          <i class="icon icon-gear" />
-          {{ t('sr.liz.settings.button') }}
-        </button>
       </div>
     </div>
 
@@ -534,8 +522,6 @@ export default {
       <Banner v-if="settingsError" color="warning">
         {{ t('sr.healthEngine.settings.loadFailed', { error: settingsError }, true) }}
       </Banner>
-
-      <LizSettingsPanel v-if="showSettings" @saved="refreshHealth" @close="showSettings = false" />
 
       <div class="liz-body">
         <div class="liz-evidence">

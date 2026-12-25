@@ -170,7 +170,7 @@ export function expectedScheduleStatus(settings: HealthSettings) {
 }
 
 // null when there is none
-export async function readConfigMap(dispatch: any, name = NAME): Promise<any | null> {
+async function readConfigMap(dispatch: any, name = NAME): Promise<any | null> {
   try {
     return await dispatch(
       'management/request',
@@ -221,7 +221,7 @@ export async function loadHealthStatus(dispatch: any): Promise<HealthStatus | nu
 }
 
 // Creates the ConfigMap, or merges `data` into the one that is there.
-export async function writeConfigMap(dispatch: any, name: string, data: Record<string, string>): Promise<void> {
+async function writeConfigMap(dispatch: any, name: string, data: Record<string, string>): Promise<void> {
   const cm = await readConfigMap(dispatch, name);
 
   if (cm) {
