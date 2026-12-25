@@ -26,6 +26,34 @@ renderer.html = (html) => escapeHtml(html);
 // chose, and the answer is built on logs that anyone may have written to.
 renderer.image = (href, title, text) => text;
 
+// marked takes only ASCII characters as punctuation, so that it leaves the
+// asterisks of **`v1.33`**（EOL） as they are, and by the markdown rules
+// は**`v1.33`**です is not bold either, for want of spaces. Japanese and Chinese
+// answers are full of both, so bold text needs no particular characters around it.
+// An answer can also have bold text in bold text: **to **`v1.33`**（EOL） first**.
+// Asterisks after a space cannot close bold text, so they open an inner one.
+const STRONG =
+  /^\*\*(?!\s)((?:`[^`\n]+`|[^*`\n]|(?<=\s)\*\*(?!\s)(?:`[^`\n]+`|[^*`\n])+(?<!\s)\*\*)+?)(?<!\s)\*\*(?!\*)/;
+
+class Tokenizer extends marked.Tokenizer {
+  emStrong(src, maskedSrc, prevChar) {
+    const match = STRONG.exec(src);
+
+    if (!match) {
+      return super.emStrong(src, maskedSrc, prevChar);
+    }
+
+    return {
+      type: 'strong',
+      raw: match[0],
+      text: match[1],
+      tokens: this.lexer.inlineTokens(match[1], [])
+    };
+  }
+}
+
+const tokenizer = new Tokenizer();
+
 // Renders the markdown of a Liz answer. A component of its own, so that text
 // streaming into one answer does not parse the others again.
 export default {
@@ -44,6 +72,7 @@ export default {
       // takes an unclosed fence as one only after a complete line.
       const html = marked.parse(`${this.content}\n`, {
         renderer,
+        tokenizer,
         gfm: true,
         breaks: true,
         headerIds: false,
