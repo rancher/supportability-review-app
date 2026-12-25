@@ -1,5 +1,5 @@
-// The LLM-facing rancher_release_notes and kubernetes_upgrade_notes tools: the
-// Rancher release notes and the Kubernetes, RKE2 and K3s upgrade notes the Liz API collects,
+// The LLM-facing rancher_release_notes, kubernetes_upgrade_notes and longhorn_upgrade_notes tools: the
+// Rancher release notes and the Kubernetes, RKE2, K3s and Longhorn upgrade notes the Liz API collects,
 // read through the relay of the chat backend. The browser and the clusters need
 // no access to GitHub or the documentation sites for them.
 
@@ -67,6 +67,29 @@ export const KUBERNETES_NOTES_TOOL = {
   }
 };
 
+export const LONGHORN_NOTES_TOOL_NAME = 'longhorn_upgrade_notes';
+
+export const LONGHORN_NOTES_TOOL = {
+  type: 'function',
+  function: {
+    name: LONGHORN_NOTES_TOOL_NAME,
+    description:
+      'Read the official Important Notes of one Longhorn version: breaking changes, the required Kubernetes version, ' +
+      'checks before the upgrade, known limitations, and the important changes and fixes, mostly with those of the ' +
+      'earlier patch releases of the same minor version; also the prerequisites of the V2 Data Engine live upgrade, where there are any. ' +
+      'Without version it lists the versions that have notes, newest first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        version: {
+          type: 'string',
+          description: 'Full Longhorn version with the patch number, for example v1.13.1; omit to list the versions.'
+        }
+      }
+    }
+  }
+};
+
 async function getNotes(path: string, signal?: AbortSignal): Promise<any> {
   const response = await fetch(`${CHAT_BACKEND_URL}${path}`, {
     headers: { Accept: 'application/json' },
@@ -125,12 +148,34 @@ async function readKubernetesNotes(version: string, args: any, signal?: AbortSig
   return `Upgrade notes of ${name} ${note.version}\nSources: ${note.urls.join(' ')}\n\n${note.content}`;
 }
 
-export function isNotesTool(name: string): boolean {
-  return name === RELEASE_NOTES_TOOL_NAME || name === KUBERNETES_NOTES_TOOL_NAME;
+async function readLonghornNotes(version: string, _args: any, signal?: AbortSignal): Promise<string> {
+  if (!version) {
+    const { data } = await getNotes('upgrade-notes/longhorn', signal);
+
+    return data.length
+      ? data.map((note: any) => note.version).join('\n')
+      : 'error: no upgrade notes of Longhorn have been collected yet';
+  }
+  if (!/^v?\d+\.\d+\.\d+$/.test(version)) {
+    return 'error: version must be a full Longhorn version such as v1.13.1';
+  }
+  const note = await getNotes(`upgrade-notes/longhorn/${version}`, signal);
+
+  return `Upgrade notes of Longhorn ${note.version}\nSources: ${note.urls.join(' ')}\n\n${note.content}`;
 }
 
-// Runs one rancher_release_notes or kubernetes_upgrade_notes call and returns its
-// text. Failures are returned as `error: ...` strings, as the kubectl tools do.
+const NOTES_READERS: Record<string, typeof readReleaseNotes> = {
+  [RELEASE_NOTES_TOOL_NAME]: readReleaseNotes,
+  [KUBERNETES_NOTES_TOOL_NAME]: readKubernetesNotes,
+  [LONGHORN_NOTES_TOOL_NAME]: readLonghornNotes
+};
+
+export function isNotesTool(name: string): boolean {
+  return Object.hasOwn(NOTES_READERS, name);
+}
+
+// Runs one call of a notes tool and returns its text.
+// Failures are returned as `error: ...` strings, as the kubectl tools do.
 export async function executeNotesToolCall(
   call: { name: string; arguments: string },
   signal?: AbortSignal
@@ -147,9 +192,7 @@ export async function executeNotesToolCall(
   const version = typeof args.version === 'string' ? args.version.trim() : '';
 
   try {
-    return call.name === KUBERNETES_NOTES_TOOL_NAME
-      ? await readKubernetesNotes(version, args, signal)
-      : await readReleaseNotes(version, args, signal);
+    return await NOTES_READERS[call.name](version, args, signal);
   } catch (err: any) {
     return `error: ${err?.message || String(err)}`;
   }
