@@ -13,8 +13,9 @@ import type { HelperData, OsMatrix } from './helper-data';
 import {
   EOL_CRITICAL_DAYS,
   EOL_WARNING_DAYS,
-  KubernetesLifecycle,
+  harvesterLifecycle,
   kubernetesLifecycle,
+  LifecycleDates,
   providerFor,
   rancherLifecycle
 } from './k8s-lifecycle';
@@ -28,7 +29,7 @@ export type KubectlDigestClusterInput = {
   name?: string;
   /** Fallback Kubernetes version from the management cluster when nodes cannot be read */
   k8sVersion?: string;
-  /** `status.provider` of the management cluster, which tells hosted clusters apart, i.e. `eks` */
+  /** The provider of the management cluster, which tells hosted clusters and Harvester apart, i.e. `eks` */
   provider?: string;
 };
 
@@ -54,6 +55,8 @@ export const KUBECTL_DETECTOR_VERSION = 'kubectl-1';
 
 // Errors cite E1..En; the live digest has no run behind it.
 const LIVE_RUN_ID = 'live';
+
+export const HARVESTER_PROVIDER = 'harvester';
 
 const ERROR_CAP = 500;
 const SAMPLE_CAP = 3;
@@ -100,6 +103,9 @@ const COMPONENTS: Record<string, string> = {
   KubernetesEol: 'lifecycle',
   KubernetesEolSoon: 'lifecycle',
   KubernetesEom: 'lifecycle',
+  HarvesterEol: 'lifecycle',
+  HarvesterEolSoon: 'lifecycle',
+  HarvesterEom: 'lifecycle',
   RancherEol: 'lifecycle',
   RancherEolSoon: 'lifecycle',
   RancherEom: 'lifecycle',
@@ -784,9 +790,9 @@ const RANCHER_CLUSTER_ID = 'local';
 // One finding at most: an end of life makes the end of maintenance before it moot.
 function applyLifecycle(
   ctx: RuleContext,
-  product: 'Kubernetes' | 'Rancher',
+  product: 'Kubernetes' | 'Rancher' | 'Harvester',
   version: string,
-  lifecycle: KubernetesLifecycle | undefined
+  lifecycle: LifecycleDates | undefined
 ): void {
   const { eom, daysToEom, eol, daysToEol } = lifecycle || {};
   const add = (pattern: string, severity: Severity, detail: string, since?: string) =>
@@ -817,7 +823,7 @@ function applyLifecycle(
   }
 }
 
-function lifecycleDates(lifecycle: KubernetesLifecycle | undefined): { eom?: string; eol?: string } {
+function lifecycleDates(lifecycle: LifecycleDates | undefined): { eom?: string; eol?: string } {
   return {
     ...(lifecycle?.eom ? { eom: lifecycle.eom } : {}),
     ...(lifecycle?.eol ? { eol: lifecycle.eol } : {})
@@ -836,6 +842,16 @@ function addUnsupported(ctx: RuleContext, pattern: string, sample: string): void
     sample,
     ''
   );
+}
+
+// The nodes report `Harvester v1.9.1` as their OS. In the middle of an upgrade they
+// differ, and the oldest version is the one the cluster still has to leave.
+function harvesterVersion(nodes: any[] | undefined): string | undefined {
+  const versions = (nodes || [])
+    .map((node) => str(node?.status?.nodeInfo?.osImage).match(/^Harvester (v\S+)/)?.[1])
+    .filter((version): version is string => !!version);
+
+  return versions.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))[0];
 }
 
 // Whether the running Rancher release supports the Kubernetes version and the
@@ -1189,15 +1205,31 @@ async function collectCluster(
     }
   });
 
-  const lifecycle = kubernetesLifecycle(version, reference.data['eom-eol'] || {});
+  const eomEol = reference.data['eom-eol'] || {};
+  let harvester: ChatDigestCluster['harvester'];
+  let lifecycle: LifecycleDates | undefined;
+  let rancherSupport: ChatDigestCluster['rancherSupport'] = { kubernetes: 'unknown', nodeOs: 'unknown' };
 
-  applyLifecycle(ctx, 'Kubernetes', version, lifecycle);
+  // Its RKE2 and OS are part of the appliance: the dates and the support matrix of
+  // the standalone products do not apply to them.
+  if (input.provider === HARVESTER_PROVIDER) {
+    const running = harvesterVersion(nodes);
+    const dates = running ? harvesterLifecycle(running, eomEol) : undefined;
+
+    harvester = { ...(running ? { version: cut(running) } : {}), ...lifecycleDates(dates) };
+    applyLifecycle(ctx, 'Harvester', running || '', dates);
+  } else {
+    lifecycle = kubernetesLifecycle(version, eomEol);
+    applyLifecycle(ctx, 'Kubernetes', version, lifecycle);
+    rancherSupport = applySupport(ctx, input, version, nodes, reference);
+  }
 
   const cluster: ChatDigestCluster = {
     id: cut(clusterId),
     k8sVersion: cut(version),
     ...lifecycleDates(lifecycle),
-    rancherSupport: applySupport(ctx, input, version, nodes, reference),
+    ...(harvester ? { harvester } : {}),
+    rancherSupport,
     controlPlaneArgs: applyControlPlane(ctx, version, controlPlane?.items, controlPlane?.path || '')
   };
 

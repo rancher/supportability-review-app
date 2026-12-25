@@ -14,6 +14,7 @@ import {
 } from './kubectl-tool';
 import {
   executeNotesToolCall,
+  HARVESTER_NOTES_TOOL,
   isNotesTool,
   KUBERNETES_NOTES_TOOL,
   LONGHORN_NOTES_TOOL,
@@ -43,7 +44,7 @@ const TOOL_LIMIT_PROMPT =
 // the refusal sentence is quoted in English and translated by the model.
 const SYSTEM_PROMPT =
   'Answer using facts from the digest and from kubectl_get, kubectl_logs, kubectl_api_resources, ' +
-  'rancher_release_notes, kubernetes_upgrade_notes and longhorn_upgrade_notes tool results. ' +
+  'rancher_release_notes, kubernetes_upgrade_notes, longhorn_upgrade_notes and harvester_upgrade_notes tool results. ' +
   'Use kubectl_get to read live cluster resources when the digest does not answer the question, ' +
   'for example to count pods. Pass the cluster id from the digest clusters list (the id field, not the display name). ' +
   'Use kubectl_logs to read logs of a pod when diagnosing a failing workload; specify namespace and pod, ' +
@@ -88,6 +89,28 @@ const SYSTEM_PROMPT =
   'Leave out V2 Data Engine notes when no volume uses it. Say that the volume engines are upgraded after Longhorn Manager. ' +
   'When Longhorn is installed as a Rancher app, tell the user to check that the target version is offered there, since the ' +
   'catalog can lack the newest versions. ' +
+  'A cluster with harvester in the digest is a Harvester (SUSE Virtualization) appliance; harvester has its version and support dates. ' +
+  'Its RKE2, Longhorn, KubeVirt, embedded Rancher and operating system are upgraded only together, by upgrading Harvester. ' +
+  'Never advise upgrading one of them separately there, and do not read kubernetes_upgrade_notes or longhorn_upgrade_notes for it, ' +
+  'except the kubernetes product when the question is about removed APIs that containers on it use. ' +
+  'When the question is about upgrading such a cluster, or about what changed in a Harvester version, read harvester_upgrade_notes ' +
+  'and do not answer from memory. First list the versions, and read with the kubectl tools, always with the group in the resource name, ' +
+  'versions.harvesterhci.io (the versions offered to the cluster, with the oldest version each can be upgraded from), ' +
+  'upgrades.harvesterhci.io (an upgrade in progress), addons.harvesterhci.io, ' +
+  'the upgrade-config setting of settings.harvesterhci.io, schedulevmbackups.harvesterhci.io, volumes.longhorn.io ' +
+  'and virtualmachineinstances.kubevirt.io as yaml (CPU topology and the LiveMigratable condition). ' +
+  'Harvester is upgraded one minor version at a time and cannot be downgraded, so then read, together in one reply, ' +
+  'the newest patch release of every minor version between, and the target version itself. If the question names no target, ' +
+  'use the newest patch release of the next minor version and say so. Do not recommend a version whose release notes advise against it. ' +
+  'The Rancher that manages the cluster is upgraded before Harvester, for every step to the minor version the notes name: compare it with the digest. ' +
+  'With a single node, every virtual machine is shut down during the upgrade, even one that is LiveMigratable, because there is no node to migrate to; ' +
+  'and volumes with more replicas than nodes are always degraded, which blocks the upgrade only with three or more nodes. ' +
+  'All nodes must be schedulable before the upgrade. The tools cannot check the free disk space and the certificates of the nodes: ' +
+  'tell the user to run the pre-check script. When the notes disagree, a warning in the release notes goes before the table of upgrade paths, ' +
+  'and a later release before an earlier one; an issue in the bug fixes of the target version is fixed there. ' +
+  'If an upgrade fails while it upgrades the nodes, do not advise restarting it: only SUSE Support can decide that. ' +
+  'SUSE Virtualization (Prime) can have other upgrade paths than the community release: tell the user to check ' +
+  'https://www.suse.com/suse-harvester/support-matrix/all-supported-versions/ for them. ' +
   'If the notes of a version cannot be read, say that you could not check that version. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
   'answer without it and say that you could not check it. ' +
@@ -134,7 +157,8 @@ export const CHAT_TOOLS = [
   KUBECTL_API_RESOURCES_TOOL,
   RELEASE_NOTES_TOOL,
   KUBERNETES_NOTES_TOOL,
-  LONGHORN_NOTES_TOOL
+  LONGHORN_NOTES_TOOL,
+  HARVESTER_NOTES_TOOL
 ];
 
 /** A read that waits for the user, shown under the answer that asked for it */
@@ -257,6 +281,13 @@ export type ChatDigestCluster = {
   eom?: string;
   /** End of life of the Kubernetes version as `YYYY-MM-DD`; absent when unknown */
   eol?: string;
+  /** Only on a Harvester cluster, which has the dates here instead of those of its Kubernetes version */
+  harvester?: {
+    /** Absent when the nodes could not be read */
+    version?: string;
+    eom?: string;
+    eol?: string;
+  };
   /** Whether the running Rancher release supports what the cluster runs */
   rancherSupport: {
     kubernetes: SupportState;
