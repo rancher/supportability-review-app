@@ -52,16 +52,17 @@ function lifecycleOf(provider: string, version: string | undefined, eomEol: EomE
     return undefined;
   }
 
-  const minor = parsed[1];
-  const entry = eomEol[provider]?.[minor];
+  return { provider, minor: parsed[1], ...datesOf(eomEol[provider]?.[parsed[1]]) };
+}
 
+export type LifecycleDates = Omit<KubernetesLifecycle, 'provider' | 'minor'>;
+
+function datesOf(entry: EomEol[string][string] | undefined): LifecycleDates {
   if (!entry) {
-    return { provider, minor };
+    return {};
   }
 
   return {
-    provider,
-    minor,
     eom: entry.eom ? isoDate(entry.eom) : undefined,
     daysToEom: entry.eom ? daysUntil(entry.eom) : undefined,
     eol: entry.eol ? isoDate(entry.eol) : undefined,
@@ -72,6 +73,11 @@ function lifecycleOf(provider: string, version: string | undefined, eomEol: EomE
 // `eomEol` is what the operator serves, see helperData().
 export function kubernetesLifecycle(version: string | undefined, eomEol: EomEol): KubernetesLifecycle | undefined {
   return lifecycleOf(providerFor(version || ''), version, eomEol);
+}
+
+// Harvester has its dates per patch release. They replace those of the bundled RKE2.
+export function harvesterLifecycle(version: string, eomEol: EomEol): LifecycleDates {
+  return datesOf(eomEol.harvester?.[version.replace(/^v/, '')]);
 }
 
 // Undefined for a version without a patch release, i.e. a `v2.14-head` build

@@ -1,7 +1,7 @@
 <script>
 import { MANAGEMENT } from '@shell/config/types';
 import Loading from '@shell/components/Loading';
-import { filterOnlyKubernetesClusters } from '@shell/utils/cluster';
+import { isHarvesterCluster } from '@shell/utils/cluster';
 import { Banner } from '@components/Banner';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
 import LizMarkdown from '../components/LizMarkdown.vue';
@@ -21,7 +21,7 @@ import {
   trimHistory
 } from '../utils/chat';
 import { fetchHelperData } from '../utils/helper-data';
-import { buildKubectlDigest, DIGEST_HELPER_DATA } from '../utils/kubectl-digest';
+import { buildKubectlDigest, DIGEST_HELPER_DATA, HARVESTER_PROVIDER } from '../utils/kubectl-digest';
 import { rancherVersion } from '../utils/upgrade-warnings';
 
 // The names of the user's date and time format preferences, as on the Engine page
@@ -136,12 +136,11 @@ export default {
     },
 
     // The clusters the digest covers: the Engine settings' collectClusters when
-    // set, otherwise every Kubernetes cluster Rancher manages. Kubernetes
+    // set, otherwise every cluster Rancher manages. Harvester is included even when
+    // Rancher hides it from the cluster lists, so that Liz can answer about it. Kubernetes
     // version falls back to the management cluster when nodes cannot be read.
     digestClusterInputs() {
-      const all =
-        filterOnlyKubernetesClusters(this.$store.getters['management/all'](MANAGEMENT.CLUSTER) || [], this.$store) ||
-        [];
+      const all = this.$store.getters['management/all'](MANAGEMENT.CLUSTER) || [];
       const byId = {};
 
       for (const cluster of all) {
@@ -154,7 +153,7 @@ export default {
         id,
         name: byId[id]?.nameDisplay || id,
         k8sVersion: byId[id]?.kubernetesVersionRaw || byId[id]?.kubernetesVersion || '',
-        provider: byId[id]?.status?.provider || ''
+        provider: isHarvesterCluster(byId[id]) ? HARVESTER_PROVIDER : byId[id]?.status?.provider || ''
       }));
     },
 

@@ -1,5 +1,6 @@
-// The LLM-facing rancher_release_notes, kubernetes_upgrade_notes and longhorn_upgrade_notes tools: the
-// Rancher release notes and the Kubernetes, RKE2, K3s and Longhorn upgrade notes the Liz API collects,
+// The LLM-facing rancher_release_notes, kubernetes_upgrade_notes, longhorn_upgrade_notes and
+// harvester_upgrade_notes tools: the Rancher release notes and the Kubernetes, RKE2, K3s,
+// Longhorn and Harvester upgrade notes the Liz API collects,
 // read through the relay of the chat backend. The browser and the clusters need
 // no access to GitHub or the documentation sites for them.
 
@@ -90,6 +91,30 @@ export const LONGHORN_NOTES_TOOL = {
   }
 };
 
+export const HARVESTER_NOTES_TOOL_NAME = 'harvester_upgrade_notes';
+
+export const HARVESTER_NOTES_TOOL = {
+  type: 'function',
+  function: {
+    name: HARVESTER_NOTES_TOOL_NAME,
+    description:
+      'Read what to know before an upgrade to one Harvester (SUSE Virtualization) version: the documentation of the ' +
+      'upgrade paths that end at it with their known issues, the supported paths, the requirements and what happens to ' +
+      'the virtual machines, and from the release notes the warnings, deprecations, known issues and the versions of the ' +
+      'bundled components. Without version it lists the versions that have notes, newest first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        version: {
+          type: 'string',
+          description:
+            'Full Harvester version to upgrade to, with the patch number, for example v1.9.1; omit to list the versions.'
+        }
+      }
+    }
+  }
+};
+
 async function getNotes(path: string, signal?: AbortSignal): Promise<any> {
   const response = await fetch(`${CHAT_BACKEND_URL}${path}`, {
     headers: { Accept: 'application/json' },
@@ -148,26 +173,30 @@ async function readKubernetesNotes(version: string, args: any, signal?: AbortSig
   return `Upgrade notes of ${name} ${note.version}\nSources: ${note.urls.join(' ')}\n\n${note.content}`;
 }
 
-async function readLonghornNotes(version: string, _args: any, signal?: AbortSignal): Promise<string> {
-  if (!version) {
-    const { data } = await getNotes('upgrade-notes/longhorn', signal);
+// Longhorn and Harvester have notes per patch release
+function patchNotesReader(product: string, name: string, example: string): typeof readReleaseNotes {
+  return async (version, _args, signal) => {
+    if (!version) {
+      const { data } = await getNotes(`upgrade-notes/${product}`, signal);
 
-    return data.length
-      ? data.map((note: any) => note.version).join('\n')
-      : 'error: no upgrade notes of Longhorn have been collected yet';
-  }
-  if (!/^v?\d+\.\d+\.\d+$/.test(version)) {
-    return 'error: version must be a full Longhorn version such as v1.13.1';
-  }
-  const note = await getNotes(`upgrade-notes/longhorn/${version}`, signal);
+      return data.length
+        ? data.map((note: any) => note.version).join('\n')
+        : `error: no upgrade notes of ${name} have been collected yet`;
+    }
+    if (!/^v?\d+\.\d+\.\d+$/.test(version)) {
+      return `error: version must be a full ${name} version such as ${example}`;
+    }
+    const note = await getNotes(`upgrade-notes/${product}/${version}`, signal);
 
-  return `Upgrade notes of Longhorn ${note.version}\nSources: ${note.urls.join(' ')}\n\n${note.content}`;
+    return `Upgrade notes of ${name} ${note.version}\nSources: ${note.urls.join(' ')}\n\n${note.content}`;
+  };
 }
 
 const NOTES_READERS: Record<string, typeof readReleaseNotes> = {
   [RELEASE_NOTES_TOOL_NAME]: readReleaseNotes,
   [KUBERNETES_NOTES_TOOL_NAME]: readKubernetesNotes,
-  [LONGHORN_NOTES_TOOL_NAME]: readLonghornNotes
+  [LONGHORN_NOTES_TOOL_NAME]: patchNotesReader('longhorn', 'Longhorn', 'v1.13.1'),
+  [HARVESTER_NOTES_TOOL_NAME]: patchNotesReader('harvester', 'Harvester', 'v1.9.1')
 };
 
 export function isNotesTool(name: string): boolean {
