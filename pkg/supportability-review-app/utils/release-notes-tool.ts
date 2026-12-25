@@ -15,7 +15,8 @@ export const RELEASE_NOTES_TOOL = {
     description:
       'Read the official release notes of one Rancher version: behavior changes, known issues, ' +
       'install and upgrade notes, upgrade requirements and the supported Kubernetes versions. ' +
-      'Without version it lists the versions that have release notes, newest first. ' +
+      'Without version it lists the versions that have release notes, newest first, and marks the newest patch release of ' +
+      'each minor version, which an upgrade to another minor version must start from and go to. ' +
       'It covers Rancher itself only, not RKE2, K3s or other products.',
     parameters: {
       type: 'object',
@@ -130,6 +131,34 @@ async function getNotes(path: string, signal?: AbortSignal): Promise<any> {
   return response.json();
 }
 
+// Marks the newest patch release of each minor version: the upgrade path goes through them,
+// and a model can pick a wrong one from a long list
+function listReleases(notes: any[]): string {
+  const newest: Record<string, number> = {};
+
+  for (const { version } of notes) {
+    const [minor, patch] = splitPatch(version);
+
+    newest[minor] = Math.max(newest[minor] ?? 0, patch);
+  }
+
+  return notes
+    .map(({ version, published_at: publishedAt }) => {
+      const [minor, patch] = splitPatch(version);
+      const mark = patch === newest[minor] ? ` (newest patch release of ${minor})` : '';
+
+      return `${version} published ${publishedAt.slice(0, 10)}${mark}`;
+    })
+    .join('\n');
+}
+
+// v2.14.9 -> ['v2.14', 9]
+function splitPatch(version: string): [string, number] {
+  const dot = version.lastIndexOf('.');
+
+  return [version.slice(0, dot), Number(version.slice(dot + 1))];
+}
+
 async function readReleaseNotes(version: string, args: any, signal?: AbortSignal): Promise<string> {
   if (version && !/^v?\d+\.\d+\.\d+$/.test(version)) {
     return 'error: version must be a full release version such as v2.15.0';
@@ -137,9 +166,7 @@ async function readReleaseNotes(version: string, args: any, signal?: AbortSignal
   if (!version) {
     const { data } = await getNotes('release-notes', signal);
 
-    return data.length
-      ? data.map((note: any) => `${note.version} published ${note.published_at.slice(0, 10)}`).join('\n')
-      : 'error: no release notes have been collected yet';
+    return data.length ? listReleases(data) : 'error: no release notes have been collected yet';
   }
   const query = args.longStandingIssues === true ? '' : '?long_standing=false';
   const note = await getNotes(`release-notes/${version}${query}`, signal);
