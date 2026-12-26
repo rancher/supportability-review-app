@@ -1,7 +1,7 @@
 // The LLM-facing rancher_release_notes, kubernetes_upgrade_notes, longhorn_upgrade_notes,
-// harvester_upgrade_notes, rancher_docs_search and rancher_docs_read tools: the Rancher release
-// notes, the Kubernetes, RKE2, K3s, Longhorn and Harvester upgrade notes, and the Rancher
-// product documentation the Liz API collects,
+// harvester_upgrade_notes, docs_search and docs_read tools: the Rancher release
+// notes, the Kubernetes, RKE2, K3s, Longhorn and Harvester upgrade notes, and the
+// documentation of Rancher, RKE2, K3s, Fleet, Longhorn and Harvester the Liz API collects,
 // read through the relay of the chat backend. The browser and the clusters need
 // no access to GitHub or the documentation sites for them.
 
@@ -119,11 +119,32 @@ export const HARVESTER_NOTES_TOOL = {
   }
 };
 
-export const DOCS_SEARCH_TOOL_NAME = 'rancher_docs_search';
+export const DOCS_SEARCH_TOOL_NAME = 'docs_search';
+
+const DOCS_PRODUCTS: Record<string, string> = {
+  rancher: 'Rancher',
+  rke2: 'RKE2',
+  k3s: 'K3s',
+  fleet: 'Fleet',
+  longhorn: 'Longhorn',
+  harvester: 'Harvester'
+};
+
+// Their documentation exists for the newest release only
+const DOCS_UNVERSIONED = ['rke2', 'k3s'];
+
+const DOCS_PRODUCT = {
+  type: 'string',
+  enum: Object.keys(DOCS_PRODUCTS),
+  description: 'Whose documentation: fleet is also called Continuous Delivery, and harvester SUSE Virtualization.'
+};
 
 const DOCS_VERSION = {
   type: 'string',
-  description: 'The running Rancher version, for example v2.15.0 or v2.15; the documentation is per minor version.'
+  description:
+    'The running version, for example v2.15.0 or v2.15; the documentation is per minor version. ' +
+    'For rancher and fleet the Rancher version, for longhorn the Longhorn version, for harvester the Harvester version. ' +
+    'Omit it for rke2 and k3s, which have only the newest documentation.'
 };
 
 export const DOCS_SEARCH_TOOL = {
@@ -131,14 +152,14 @@ export const DOCS_SEARCH_TOOL = {
   function: {
     name: DOCS_SEARCH_TOOL_NAME,
     description:
-      'Search the official Rancher documentation of one minor version: installation, configuration, authentication, ' +
-      'cluster management, backup, monitoring, logging, security and troubleshooting. ' +
-      'It returns the sections that match best, each with a short excerpt; read them with rancher_docs_read. ' +
-      'It is a word search in English, not a search by meaning: a section matches with any of the words and ranks higher with more. ' +
-      'It covers Rancher itself, and other products only as far as Rancher uses them.',
+      'Search the official documentation of Rancher, RKE2, K3s, Fleet, Longhorn or Harvester: installation, ' +
+      'configuration, operation, security and troubleshooting. ' +
+      'It returns the sections that match best, each with a short excerpt; read them with docs_read. ' +
+      'It is a word search in English, not a search by meaning: a section matches with any of the words and ranks higher with more.',
     parameters: {
       type: 'object',
       properties: {
+        product: DOCS_PRODUCT,
         version: DOCS_VERSION,
         query: {
           type: 'string',
@@ -147,23 +168,24 @@ export const DOCS_SEARCH_TOOL = {
             'nodes, namespaces, hosts or users, no addresses and no copied log lines.'
         }
       },
-      required: ['version', 'query']
+      required: ['product', 'query']
     }
   }
 };
 
-export const DOCS_READ_TOOL_NAME = 'rancher_docs_read';
+export const DOCS_READ_TOOL_NAME = 'docs_read';
 
 export const DOCS_READ_TOOL = {
   type: 'function',
   function: {
     name: DOCS_READ_TOOL_NAME,
     description:
-      'Read one page of the official Rancher documentation, or one section of it with its subsections. ' +
-      'Take page and section from rancher_docs_search, or from a link in a page, written as (page <path>#<section>).',
+      'Read one page of the official documentation of a product, or one section of it with its subsections. ' +
+      'Take page and section from docs_search, or from a link in a page, written as (page <path>#<section>).',
     parameters: {
       type: 'object',
       properties: {
+        product: DOCS_PRODUCT,
         version: DOCS_VERSION,
         page: {
           type: 'string',
@@ -175,7 +197,7 @@ export const DOCS_READ_TOOL = {
         },
         offset: { type: 'integer', description: 'Where to go on in a long page, as the previous part says; default 0.' }
       },
-      required: ['version', 'page']
+      required: ['product', 'page']
     }
   }
 };
@@ -290,31 +312,48 @@ function patchNotesReader(product: string, name: string, example: string): typeo
 
 const DOCS_SEARCH_LIMIT = 8;
 
-// The documentation path of the minor version, or '' for no usable version. The digest can
-// have versions such as v2.15.0-rc1.
-function docsPath(version: string): string {
+type DocsTarget = { name: string; path: string; note: string };
+
+// Which documentation a call means, or why it means none. The digest can have versions such as v2.15.0-rc1.
+function docsTarget(version: string, args: any): DocsTarget | string {
+  const product = String(args.product || '').toLowerCase();
+
+  if (!Object.hasOwn(DOCS_PRODUCTS, product)) {
+    return `error: product must be one of ${Object.keys(DOCS_PRODUCTS).join(', ')}`;
+  }
+  const name = DOCS_PRODUCTS[product];
+
+  if (DOCS_UNVERSIONED.includes(product)) {
+    return {
+      name,
+      path: `docs/${product}/latest`,
+      note: `\nThis is for the newest release of ${name}; a cluster with an older release can differ.`
+    };
+  }
   const minor = /^v?(\d+\.\d+)(?:[.+-].*)?$/.exec(version)?.[1];
 
-  return minor ? `docs/rancher/v${minor}` : '';
+  if (!minor) {
+    return `error: version must be the running ${product === 'fleet' ? 'Rancher' : name} version, at least major and minor`;
+  }
+
+  return { name, path: `docs/${product}/v${minor}`, note: '' };
 }
 
-const DOCS_VERSION_ERROR = 'error: version must be a Rancher version such as v2.15';
-
 async function searchDocs(version: string, args: any, signal?: AbortSignal): Promise<string> {
-  const path = docsPath(version);
+  const target = docsTarget(version, args);
   const query = typeof args.query === 'string' ? args.query.trim() : '';
 
-  if (!path) {
-    return DOCS_VERSION_ERROR;
+  if (typeof target === 'string') {
+    return target;
   }
   if (!query) {
     return 'error: query must have the words to search for';
   }
   const params = new URLSearchParams({ q: query, limit: String(DOCS_SEARCH_LIMIT) });
-  const found = await getNotes(`${path}/search?${params}`, signal);
+  const found = await getNotes(`${target.path}/search?${params}`, signal);
 
   if (!found.data.length) {
-    return `No section of the Rancher ${found.version} documentation matches. Try other English words.`;
+    return `No section of the ${target.name} ${found.version} documentation matches. Try other English words.`;
   }
   const sections = found.data.map((item: any) => {
     const heading = item.section ? `${item.title} > ${item.heading}` : item.title;
@@ -322,21 +361,21 @@ async function searchDocs(version: string, args: any, signal?: AbortSignal): Pro
     return `${heading}\npage: ${item.page}\nsection: ${item.section || '(start of the page)'}\nurl: ${item.url}\n${item.snippet}`;
   });
 
-  return `Rancher ${found.version} documentation, best matches first\n\n${sections.join('\n\n')}`;
+  return `${target.name} ${found.version} documentation, best matches first${target.note}\n\n${sections.join('\n\n')}`;
 }
 
 async function readDocs(version: string, args: any, signal?: AbortSignal): Promise<string> {
-  const path = docsPath(version);
+  const target = docsTarget(version, args);
   // Models also copy the link form page#section
   const [page, anchor = ''] = (typeof args.page === 'string' ? args.page.trim() : '').split('#');
   const section = (typeof args.section === 'string' && args.section.trim().replace(/^#/, '')) || anchor;
   const offset = Number(args.offset) || 0;
 
-  if (!path) {
-    return DOCS_VERSION_ERROR;
+  if (typeof target === 'string') {
+    return target;
   }
   if (!page) {
-    return 'error: page must be the path of a page, as rancher_docs_search returns it';
+    return 'error: page must be the path of a page, as docs_search returns it';
   }
   const params = new URLSearchParams({ path: page });
 
@@ -347,10 +386,10 @@ async function readDocs(version: string, args: any, signal?: AbortSignal): Promi
   if (offset > 0) {
     params.set('offset', String(Math.floor(offset)));
   }
-  const doc = await getNotes(`${path}/page?${params}`, signal);
+  const doc = await getNotes(`${target.path}/page?${params}`, signal);
   const more = doc.next_offset ? `\n\n[The text goes on: read it with offset ${doc.next_offset}]` : '';
 
-  return `${doc.title}, Rancher ${doc.version} documentation\nSource: ${doc.url}\n\n${doc.content}${more}`;
+  return `${doc.title}, ${target.name} ${doc.version} documentation\nSource: ${doc.url}${target.note}\n\n${doc.content}${more}`;
 }
 
 const NOTES_READERS: Record<string, typeof readReleaseNotes> = {

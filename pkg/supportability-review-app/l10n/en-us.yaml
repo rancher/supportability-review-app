@@ -459,7 +459,7 @@ sr:
       store: The bundle store cannot be reached
       notConfigured: The AI service is not configured. Set the API endpoint and the API key Secret in the chart of the Supportability Review Operator
       relay: The relay to the AI service does not answer. The operator may need an update
-    egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs and the ConfigMaps you allow, are sent to an external AI service: through the Liz API, or directly to another AI when the chart of the Supportability Review Operator names one. The words Liz searches the Rancher documentation for always go to the Liz API.'
+    egress: '<strong>External:</strong> your questions, this conversation, the cluster data digest and kubectl results, including pod logs and the ConfigMaps you allow, are sent to an external AI service: through the Liz API, or directly to another AI when the chart of the Supportability Review Operator names one. The words Liz searches the product documentation for always go to the Liz API.'
     digest:
       title: Evidence for answers
       generated: 'Generated { when }'
