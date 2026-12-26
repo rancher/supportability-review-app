@@ -448,6 +448,21 @@ sr:
       contents: Show Contents
       allow: Allow
       decline: Deny
+    case:
+      title: Create Case
+      tooltip: Create a support case with a description you write
+      testOnly: This feature is being tested. The case is stored on the server of the Liz API only and does not reach SUSE Support. Do not enter customer data, passwords or tokens.
+      description: Description
+      placeholder: Describe the problem...
+      review: Review
+      confirm: 'This text will be sent to the Liz API:'
+      back: Back
+      cancel: Cancel
+      create: Create Case
+      creating: Creating...
+      created: 'Case {number} has been created.'
+      failed: 'The case could not be created: {error}'
+      close: Close
     pill:
       external: External • AI Service
       notConfigured: AI Service • Not Configured

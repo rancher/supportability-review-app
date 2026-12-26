@@ -3,6 +3,7 @@ import { MANAGEMENT } from '@shell/config/types';
 import Loading from '@shell/components/Loading';
 import { isHarvesterCluster } from '@shell/utils/cluster';
 import { Banner } from '@components/Banner';
+import LizCaseDialog from '../components/LizCaseDialog.vue';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
 import LizMarkdown from '../components/LizMarkdown.vue';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
@@ -48,6 +49,7 @@ export default {
   components: {
     Loading,
     Banner,
+    LizCaseDialog,
     LizDigestPanel,
     LizMarkdown
   },
@@ -65,6 +67,9 @@ export default {
       settings: { ...DEFAULT_HEALTH_SETTINGS },
       settingsError: null,
       question: '',
+      // The support case dialog, and its text, which stays when the dialog is closed
+      showCase: false,
+      caseDescription: '',
       // The live digest built from kubectl reads, with its loading/error state;
       // digestPromise is shared by the evidence panel and Submit so a question
       // waits for the generation already running instead of starting another.
@@ -507,6 +512,16 @@ export default {
         <button
           type="button"
           class="btn role-secondary btn-sm"
+          :disabled="schemaMissing || unconfigured"
+          :title="t('sr.liz.case.tooltip')"
+          data-testid="sr-liz-create-case"
+          @click="showCase = true">
+          <i class="icon icon-plus" />
+          {{ t('sr.liz.case.title') }}
+        </button>
+        <button
+          type="button"
+          class="btn role-secondary btn-sm"
           :disabled="!messages.length"
           :title="t('sr.liz.resetTooltip')"
           data-testid="sr-liz-reset"
@@ -516,6 +531,8 @@ export default {
         </button>
       </div>
     </div>
+
+    <LizCaseDialog v-if="showCase" v-model:description="caseDescription" @close="showCase = false" />
 
     <Banner v-if="schemaMissing" color="warning">
       <div v-clean-html="t('product.notInstalledOrNoSchema', {}, true)" />
