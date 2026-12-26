@@ -1,7 +1,8 @@
 // The digest selection and model transport of the Liz chat: the Extension reads
 // the digest live with kubectl, selects the evidence for a question from it, and
-// asks the Liz API through the relay of the chat backend, which holds the API
-// key. The browser reaches the relay through the Rancher service proxy.
+// asks the AI through the relay of the chat backend, which holds the API key. The
+// AI is the Liz API, or another one that the chart of the operator names. The
+// browser reaches the relay through the Rancher service proxy.
 
 import { KubectlApprovalRequest, KubectlApprover } from './kubectl';
 import type { AnonymousAuth, ArgMatch } from './control-plane-args';
@@ -230,8 +231,8 @@ export type ChatMessage = {
 // browser's own copy — it survives page changes inside the SPA and goes away
 // with a reload or logout, which is the privacy line: nothing is written to
 // storage, nothing leaves the browser except the question/history/digest sent
-// to the Liz API, and from there to the AI service behind it, through the relay of the
-// chat backend.
+// to the AI through the relay of the chat backend: to the Liz API and the AI service
+// behind it, or to another AI that the chart of the operator names.
 export const conversation: ChatMessage[] = [];
 
 // The abort controllers of the answers currently streaming; Reset aborts them.
