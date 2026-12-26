@@ -245,6 +245,8 @@ export type ChatMessage = {
   content: string;
   streaming?: boolean;
   stage?: string | null;
+  /** The latest finished tool call, as logged to the console; shown while streaming */
+  toolCall?: string | null;
   meta?: ChatAnswerMeta | null;
   error?: string | null;
   /** Why it failed, in the words of the failure; shown under the error */
@@ -799,6 +801,7 @@ export function createApprover(message: ChatMessage, signal: AbortSignal): Kubec
 // until a final answer streams or the tool limits ask for one. It returns
 // the finish_reason of the final response (or stop when the endpoint closes
 // without one) and throws a ChatError with the §5.3 code on failure or timeout.
+// onToolCall gets the console's line about every finished tool call.
 // The time the user takes to answer approve does not count towards the timeout.
 export async function streamChatAnswer(
   request: LlmChatRequest,
@@ -806,7 +809,9 @@ export async function streamChatAnswer(
   // eslint-disable-next-line no-unused-vars
   onDelta: (text: string) => void,
   allowedClusterIds?: string[],
-  approve?: KubectlApprover
+  approve?: KubectlApprover,
+  // eslint-disable-next-line no-unused-vars
+  onToolCall?: (line: string) => void
 ): Promise<string> {
   const url = `${CHAT_BACKEND_URL}chat/completions`;
   let timedOut = false;
@@ -1059,10 +1064,12 @@ export async function streamChatAnswer(
           content: results[index]
         });
         // The only trace of what the model read when an answer goes wrong
-        console.info(
+        const line =
           `Liz tool round ${toolRound}: ${call.function.name} ${call.function.arguments} -> ` +
-            (results[index].startsWith('error:') ? results[index] : `${results[index].length} chars`)
-        );
+          (results[index].startsWith('error:') ? results[index] : `${results[index].length} chars`);
+
+        console.info(line);
+        onToolCall?.(line);
       });
       if (limitReached) {
         messages.push({ role: 'user', content: TOOL_LIMIT_PROMPT });

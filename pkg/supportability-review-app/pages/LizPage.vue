@@ -388,6 +388,7 @@ export default {
         content: '',
         streaming: true,
         stage: digestReady ? 'preparing' : 'collecting',
+        toolCall: null,
         meta: null,
         error: null,
         approvals: []
@@ -438,7 +439,10 @@ export default {
             msg.content += text;
           },
           prepared.meta.clusters,
-          createApprover(msg, controller.signal)
+          createApprover(msg, controller.signal),
+          (line) => {
+            msg.toolCall = line;
+          }
         );
       } catch (err) {
         if (controller.signal.aborted && !(err instanceof ChatError && err.code === 'llm_timeout')) {
@@ -543,6 +547,13 @@ export default {
             <div v-if="m.streaming" class="liz-msg-stage" data-testid="sr-liz-stage">
               <i class="icon icon-spinner icon-spin" />
               {{ stageLabel(m.approvals?.length ? 'approval' : m.stage) }}
+            </div>
+            <div
+              v-if="m.streaming && m.toolCall"
+              class="liz-msg-tool"
+              :title="m.toolCall"
+              data-testid="sr-liz-tool-call">
+              {{ m.toolCall }}
             </div>
             <div v-for="a in m.approvals" :key="a.id" class="liz-approval" data-testid="sr-liz-approval">
               <div>
@@ -767,6 +778,17 @@ export default {
         align-items: center;
         gap: 6px;
         font-size: 12px;
+        color: var(--muted);
+      }
+
+      .liz-msg-tool {
+        // One line; the tooltip carries the rest
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-family: var(--mono-font, monospace);
+        font-size: 11px;
         color: var(--muted);
       }
 
