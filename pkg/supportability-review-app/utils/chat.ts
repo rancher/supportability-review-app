@@ -14,6 +14,8 @@ import {
   KUBECTL_LOGS_TOOL
 } from './kubectl-tool';
 import {
+  DOCS_READ_TOOL,
+  DOCS_SEARCH_TOOL,
   executeNotesToolCall,
   HARVESTER_NOTES_TOOL,
   isNotesTool,
@@ -45,7 +47,8 @@ const TOOL_LIMIT_PROMPT =
 // the refusal sentence is quoted in English and translated by the model.
 const SYSTEM_PROMPT =
   'Answer using facts from the digest and from kubectl_get, kubectl_logs, kubectl_api_resources, ' +
-  'rancher_release_notes, kubernetes_upgrade_notes, longhorn_upgrade_notes and harvester_upgrade_notes tool results. ' +
+  'rancher_release_notes, kubernetes_upgrade_notes, longhorn_upgrade_notes, harvester_upgrade_notes, ' +
+  'rancher_docs_search and rancher_docs_read tool results. ' +
   'Use kubectl_get to read live cluster resources when the digest does not answer the question, ' +
   'for example to count pods. Pass the cluster id from the digest clusters list (the id field, not the display name). ' +
   'Use kubectl_logs to read logs of a pod when diagnosing a failing workload; specify namespace and pod, ' +
@@ -153,6 +156,18 @@ const SYSTEM_PROMPT =
   'If an upgrade fails while it upgrades the nodes, do not advise restarting it: only SUSE Support can decide that. ' +
   'SUSE Virtualization (Prime) can have other upgrade paths than the community release: tell the user to check ' +
   'https://www.suse.com/suse-harvester/support-matrix/all-supported-versions/ for them. ' +
+  'When the question is about how to install, configure, use or troubleshoot Rancher or a feature of it, or about its requirements, ' +
+  'search the documentation with rancher_docs_search and do not answer from memory. Use the running Rancher version of the digest. ' +
+  'Search with English key words, whatever the language of the question, and never put names, addresses or log lines of the clusters into them. ' +
+  'The excerpts are not enough for an answer: read the sections that fit with rancher_docs_read. If none fits, search again with other words, ' +
+  'such as the name of the component or the feature, at most three times. ' +
+  'When you diagnose a problem, read the state of the cluster first, and then search the documentation for the cause you found when the fix is about Rancher. ' +
+  'Give the steps as the documentation has them, adapted to these clusters, and link the source URL of each page you used. ' +
+  'The documentation calls some products by other names: Continuous Delivery is Fleet, SUSE Storage is Longhorn, ' +
+  'SUSE Virtualization is Harvester and SUSE Security is NeuVector; use the names of the question. ' +
+  'When there is no documentation for the running version, use the nearest version there is and say so. ' +
+  'It does not cover the details of RKE2, K3s, Longhorn or Kubernetes: say so when the answer needs them and no other tool has them. ' +
+  'For what an upgrade changes and for the upgrade path, the rules and the notes above go first. ' +
   'If the notes of a version cannot be read, say that you could not check that version. ' +
   'The user decides whether you may read the contents of each ConfigMap; if one is declined, ' +
   'answer without it and say that you could not check it. ' +
@@ -188,7 +203,7 @@ export type LlmChatRequest = {
   messages: LlmChatMessage[];
   stream: boolean;
   temperature: number;
-  /** Tool definitions; CHAT_TOOLS carries the kubectl tools and the notes tools */
+  /** Tool definitions; CHAT_TOOLS carries the kubectl, notes and documentation tools */
   tools?: any[];
 };
 
@@ -200,7 +215,9 @@ export const CHAT_TOOLS = [
   RELEASE_NOTES_TOOL,
   KUBERNETES_NOTES_TOOL,
   LONGHORN_NOTES_TOOL,
-  HARVESTER_NOTES_TOOL
+  HARVESTER_NOTES_TOOL,
+  DOCS_SEARCH_TOOL,
+  DOCS_READ_TOOL
 ];
 
 /** A read that waits for the user, shown under the answer that asked for it */
@@ -232,7 +249,8 @@ export type ChatMessage = {
 // with a reload or logout, which is the privacy line: nothing is written to
 // storage, nothing leaves the browser except the question/history/digest sent
 // to the AI through the relay of the chat backend: to the Liz API and the AI service
-// behind it, or to another AI that the chart of the operator names.
+// behind it, or to another AI that the chart of the operator names. The words of a
+// documentation search always go to the Liz API.
 export const conversation: ChatMessage[] = [];
 
 // The abort controllers of the answers currently streaming; Reset aborts them.
