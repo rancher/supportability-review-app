@@ -40,8 +40,8 @@ const QUESTION_MAX_BYTES = 4096;
 // backend health are doing (§5.1), the digest view shows the evidence an answer
 // is grounded in (built live with kubectl reads), and the input sends questions:
 // it builds the live digest, prepares the prompt, and streams the completion
-// into the bubble. The Liz API is configured in the chart of the operator; the API
-// key stays in a Secret that only the chat backend reads.
+// into the bubble. The Liz API, or another AI that answers instead, is configured in
+// the chart of the operator; the API key stays in a Secret that only the chat backend reads.
 export default {
   name: 'LizPage',
 

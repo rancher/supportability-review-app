@@ -6,8 +6,9 @@ export const BUNDLE_STORE_URL =
   '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-bundle-app-frontend-service:80/proxy/';
 
 // The chat backend, reached the same way. Its API under /v1/ is healthz and
-// the Liz API relay (models and chat/completions), which is configured in the chart of the
-// operator. Digests are built by the Extension from live kubectl reads.
+// the relay to the Liz API or another AI (models and chat/completions), which is
+// configured in the chart of the operator. Digests are built by the Extension from
+// live kubectl reads.
 export const CHAT_BACKEND_URL =
   '/k8s/clusters/local/api/v1/namespaces/sr-operator-system/services/http:sr-chat-backend:80/proxy/v1/';
 

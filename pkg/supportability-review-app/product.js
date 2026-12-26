@@ -111,7 +111,8 @@ export function init($extension, store) {
 
   // the Liz chat page, listed below Log Downloads. It shows the chat backend's
   // store health, probes the model endpoint from the browser, and sends questions
-  // to it: the Liz API and the AI service behind it, through the relay of the chat backend.
+  // to it through the relay of the chat backend: the Liz API and the AI service behind
+  // it, or another AI that the chart of the operator names.
   virtualType({
     labelKey: 'sr.menuLabels.liz',
     label: 'Liz',
