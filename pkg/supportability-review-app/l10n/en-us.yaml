@@ -28,7 +28,7 @@ sr:
     logDownloads: Log Downloads
     liz: Liz
     enablePrivileged: Collect data from SELinux enabled node
-    enableDataObfuscation: Enable Data Obfuscation
+    enableDataObfuscation: Obfuscate IPv4 address
     collectClusters: Clusters to Collect From
     collectClustersPlaceholder: Search and select clusters
   k8sEol:
@@ -411,7 +411,7 @@ sr:
     cancel: Cancel
     cancelling: Cancelling…
     download: Download
-    obfuscateLabel: Obfuscate IP address
+    obfuscateLabel: Obfuscate IPv4 address and hostname
     scopeCluster: cluster info
     scopeNode: node info
     scopeBoth: cluster + node info
