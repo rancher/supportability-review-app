@@ -217,28 +217,30 @@ function apiRef(path: string, pointer: string): string {
   return pointer ? `${path}#${pointer}` : path;
 }
 
-function addObservation(
-  observations: Observation[],
-  clusterId: string,
-  generatedAt: string,
-  pattern: string,
-  severity: Severity,
-  namespace: string | undefined,
-  node: string | undefined,
-  sample: string,
-  ref: string,
-  firstSeen?: string,
-  lastSeen?: string
-): void {
-  observations.push({
-    cluster: clusterId,
+type ObservationInput = {
+  pattern: string;
+  severity: Severity;
+  namespace?: string;
+  node?: string;
+  sample: string;
+  ref?: string;
+  /** The time of the digest when absent, as for lastSeen */
+  firstSeen?: string;
+  lastSeen?: string;
+};
+
+function addObservation(ctx: RuleContext, input: ObservationInput): void {
+  const { pattern, severity, namespace, node, sample, ref, firstSeen, lastSeen } = input;
+
+  ctx.observations.push({
+    cluster: ctx.clusterId,
     component: COMPONENTS[pattern] || 'detector',
     namespace: str(namespace),
     node: str(node),
     severity,
     pattern,
-    firstSeen: isoOr(firstSeen, generatedAt),
-    lastSeen: isoOr(lastSeen, generatedAt),
+    firstSeen: isoOr(firstSeen, ctx.generatedAt),
+    lastSeen: isoOr(lastSeen, ctx.generatedAt),
     sample: cut(maskIPs(sample), SAMPLE_LINE_MAX),
     ref: ref ? cut(ref) : ''
   });
@@ -257,19 +259,13 @@ function applyNodes(ctx: RuleContext, items: any[], path: string): { k8sVersion?
       version = str(status.nodeInfo.kubeletVersion);
     }
     if (item?.spec?.unschedulable) {
-      addObservation(
-        ctx.observations,
-        ctx.clusterId,
-        ctx.generatedAt,
-        'NodeUnschedulable',
-        'warning',
-        undefined,
-        name,
-        `${name} spec.unschedulable=true`,
-        apiRef(path, `/items/${i}/spec/unschedulable`),
-        ctx.generatedAt,
-        ctx.generatedAt
-      );
+      addObservation(ctx, {
+        pattern: 'NodeUnschedulable',
+        severity: 'warning',
+        node: name,
+        sample: `${name} spec.unschedulable=true`,
+        ref: apiRef(path, `/items/${i}/spec/unschedulable`)
+      });
     }
     if (!status) {
       return;
@@ -313,19 +309,15 @@ function applyNodes(ctx: RuleContext, items: any[], path: string): { k8sVersion?
       if (!pattern) {
         return;
       }
-      addObservation(
-        ctx.observations,
-        ctx.clusterId,
-        ctx.generatedAt,
+      addObservation(ctx, {
         pattern,
         severity,
-        undefined,
-        name,
-        condLine(cond),
-        apiRef(path, `/items/${i}/status/conditions/${j}`),
-        cond?.lastTransitionTime,
-        cond?.lastHeartbeatTime
-      );
+        node: name,
+        sample: condLine(cond),
+        ref: apiRef(path, `/items/${i}/status/conditions/${j}`),
+        firstSeen: cond?.lastTransitionTime,
+        lastSeen: cond?.lastHeartbeatTime
+      });
     });
   });
 
@@ -349,24 +341,16 @@ function applyDeployments(ctx: RuleContext, items: any[], path: string): void {
     const namespace = str(item?.metadata?.namespace);
     const name = str(item?.metadata?.name);
     const cond = condOf(status.conditions, 'Available') || condOf(status.conditions, 'Progressing');
-    const firstSeen = cond ? isoOr(cond.lastTransitionTime || cond.lastUpdateTime, ctx.generatedAt) : ctx.generatedAt;
-    const lastSeen = cond
-      ? isoOr(cond.lastUpdateTime || cond.lastTransitionTime || cond.lastHeartbeatTime, ctx.generatedAt)
-      : ctx.generatedAt;
 
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      'DeploymentUnavailable',
-      'error',
+    addObservation(ctx, {
+      pattern: 'DeploymentUnavailable',
+      severity: 'error',
       namespace,
-      undefined,
-      `${namespace}/${name} available=${available} want=${want}`,
-      apiRef(path, `/items/${i}/status/availableReplicas`),
-      firstSeen,
-      lastSeen
-    );
+      sample: `${namespace}/${name} available=${available} want=${want}`,
+      ref: apiRef(path, `/items/${i}/status/availableReplicas`),
+      firstSeen: cond?.lastTransitionTime || cond?.lastUpdateTime,
+      lastSeen: cond?.lastUpdateTime || cond?.lastTransitionTime || cond?.lastHeartbeatTime
+    });
   });
 }
 
@@ -386,19 +370,13 @@ function applyDaemonSets(ctx: RuleContext, items: any[], path: string): void {
     const namespace = str(item?.metadata?.namespace);
     const name = str(item?.metadata?.name);
 
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      'DaemonSetUnavailable',
-      'error',
+    addObservation(ctx, {
+      pattern: 'DaemonSetUnavailable',
+      severity: 'error',
       namespace,
-      undefined,
-      `${namespace}/${name} ready=${ready} want=${want}`,
-      apiRef(path, `/items/${i}/status/numberReady`),
-      ctx.generatedAt,
-      ctx.generatedAt
-    );
+      sample: `${namespace}/${name} ready=${ready} want=${want}`,
+      ref: apiRef(path, `/items/${i}/status/numberReady`)
+    });
   });
 }
 
@@ -413,37 +391,28 @@ function applyPods(ctx: RuleContext, items: any[], path: string): void {
     const name = str(item?.metadata?.name);
     const nodeName = str(item?.spec?.nodeName);
     const phase = str(status.phase);
-    const firstSeen = isoOr(status.startTime, ctx.generatedAt);
-    const lastSeen = ctx.generatedAt;
+    const firstSeen = str(status.startTime);
 
     if (phase === 'Pending') {
-      addObservation(
-        ctx.observations,
-        ctx.clusterId,
-        ctx.generatedAt,
-        'PodPending',
-        'warning',
+      addObservation(ctx, {
+        pattern: 'PodPending',
+        severity: 'warning',
         namespace,
-        nodeName,
-        `${namespace}/${name} phase=Pending`,
-        apiRef(path, `/items/${i}/status/phase`),
-        firstSeen,
-        lastSeen
-      );
+        node: nodeName,
+        sample: `${namespace}/${name} phase=Pending`,
+        ref: apiRef(path, `/items/${i}/status/phase`),
+        firstSeen
+      });
     } else if (phase === 'Failed') {
-      addObservation(
-        ctx.observations,
-        ctx.clusterId,
-        ctx.generatedAt,
-        'PodFailed',
-        'error',
+      addObservation(ctx, {
+        pattern: 'PodFailed',
+        severity: 'error',
         namespace,
-        nodeName,
-        `${namespace}/${name} phase=Failed${status.reason ? ` reason=${str(status.reason)}` : ''}`,
-        apiRef(path, `/items/${i}/status/phase`),
-        firstSeen,
-        lastSeen
-      );
+        node: nodeName,
+        sample: `${namespace}/${name} phase=Failed${status.reason ? ` reason=${str(status.reason)}` : ''}`,
+        ref: apiRef(path, `/items/${i}/status/phase`),
+        firstSeen
+      });
     }
 
     const statusArrays = [
@@ -487,19 +456,15 @@ function applyPods(ctx: RuleContext, items: any[], path: string): void {
           `${namespace}/${name} container=${str(container?.name)} waiting=${reason} restarts=${restarts}` +
           (message ? ` message=${cut(message, 120)}` : '');
 
-        addObservation(
-          ctx.observations,
-          ctx.clusterId,
-          ctx.generatedAt,
+        addObservation(ctx, {
           pattern,
           severity,
           namespace,
-          nodeName,
+          node: nodeName,
           sample,
-          apiRef(path, `/items/${i}/status/${array.key}/${j}/state/waiting/reason`),
-          firstSeen,
-          lastSeen
-        );
+          ref: apiRef(path, `/items/${i}/status/${array.key}/${j}/state/waiting/reason`),
+          firstSeen
+        });
       });
     }
   });
@@ -516,19 +481,13 @@ function applyPersistentVolumeClaims(ctx: RuleContext, items: any[], path: strin
     const namespace = str(item?.metadata?.namespace);
     const name = str(item?.metadata?.name);
 
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      'PvcNotBound',
-      'warning',
+    addObservation(ctx, {
+      pattern: 'PvcNotBound',
+      severity: 'warning',
       namespace,
-      undefined,
-      `${namespace}/${name} phase=${phase}`,
-      apiRef(path, `/items/${i}/status/phase`),
-      ctx.generatedAt,
-      ctx.generatedAt
-    );
+      sample: `${namespace}/${name} phase=${phase}`,
+      ref: apiRef(path, `/items/${i}/status/phase`)
+    });
   });
 }
 
@@ -543,19 +502,13 @@ function applyLonghornVolumes(ctx: RuleContext, items: any[], path: string): voi
     const namespace = str(item?.metadata?.namespace);
     const name = str(item?.metadata?.name);
 
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      'LonghornVolumeDegraded',
-      'error',
+    addObservation(ctx, {
+      pattern: 'LonghornVolumeDegraded',
+      severity: 'error',
       namespace,
-      undefined,
-      `${namespace}/${name} robustness=${robustness} state=${str(status.state)}`,
-      apiRef(path, `/items/${i}/status/robustness`),
-      ctx.generatedAt,
-      ctx.generatedAt
-    );
+      sample: `${namespace}/${name} robustness=${robustness} state=${str(status.state)}`,
+      ref: apiRef(path, `/items/${i}/status/robustness`)
+    });
   });
 }
 
@@ -616,33 +569,22 @@ function applyCertEvents(ctx: RuleContext, items: any[], path: string): void {
     const ref = apiRef(path, `/items/${i}/message`);
 
     if (expiryMs < generatedMs) {
-      addObservation(
-        ctx.observations,
-        ctx.clusterId,
-        ctx.generatedAt,
-        'CertExpired',
-        'critical',
-        undefined,
-        nodeName,
+      addObservation(ctx, {
+        pattern: 'CertExpired',
+        severity: 'critical',
+        node: nodeName,
         sample,
         ref,
-        warning.expiry,
-        ctx.generatedAt
-      );
+        firstSeen: warning.expiry
+      });
     } else if (expiryMs < generatedMs + CERT_SOON_MS) {
-      addObservation(
-        ctx.observations,
-        ctx.clusterId,
-        ctx.generatedAt,
-        'CertExpiringSoon',
-        'warning',
-        undefined,
-        nodeName,
+      addObservation(ctx, {
+        pattern: 'CertExpiringSoon',
+        severity: 'warning',
+        node: nodeName,
         sample,
-        ref,
-        ctx.generatedAt,
-        ctx.generatedAt
-      );
+        ref
+      });
     }
   });
 }
@@ -662,19 +604,13 @@ function applyManagementClusters(ctx: RuleContext, items: any[], path: string): 
     const name = str(item?.metadata?.name);
     const line = cond ? condLine(cond) : 'no Ready condition';
 
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      'ClusterAgentNotReady',
-      'error',
-      undefined,
-      undefined,
-      `cluster ${name} ${line}`,
-      apiRef(path, `/items/${i}/status/conditions`),
-      cond ? isoOr(cond.lastUpdateTime || cond.lastTransitionTime, ctx.generatedAt) : ctx.generatedAt,
-      ctx.generatedAt
-    );
+    addObservation(ctx, {
+      pattern: 'ClusterAgentNotReady',
+      severity: 'error',
+      sample: `cluster ${name} ${line}`,
+      ref: apiRef(path, `/items/${i}/status/conditions`),
+      firstSeen: cond?.lastUpdateTime || cond?.lastTransitionTime
+    });
   });
 }
 
@@ -693,19 +629,14 @@ function applyManagementNodes(ctx: RuleContext, items: any[], path: string): voi
     const name = str(item?.metadata?.name);
     const line = cond ? condLine(cond) : 'no Ready condition';
 
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      'RancherNodeNotReady',
-      'error',
-      undefined,
-      name,
-      line,
-      apiRef(path, `/items/${i}/status/conditions`),
-      cond ? isoOr(cond.lastTransitionTime || cond.lastUpdateTime, ctx.generatedAt) : ctx.generatedAt,
-      ctx.generatedAt
-    );
+    addObservation(ctx, {
+      pattern: 'RancherNodeNotReady',
+      severity: 'error',
+      node: name,
+      sample: line,
+      ref: apiRef(path, `/items/${i}/status/conditions`),
+      firstSeen: cond?.lastTransitionTime || cond?.lastUpdateTime
+    });
   });
 }
 
@@ -725,19 +656,14 @@ function applyBundleDeployments(ctx: RuleContext, items: any[], path: string): v
     const name = str(item?.metadata?.name);
     const line = cond ? condLine(cond) : 'no Deployed condition';
 
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      'FleetBundleNotApplied',
-      'warning',
+    addObservation(ctx, {
+      pattern: 'FleetBundleNotApplied',
+      severity: 'warning',
       namespace,
-      undefined,
-      `${namespace}/${name} ${line}`,
-      apiRef(path, `/items/${i}/status/conditions`),
-      cond ? isoOr(cond.lastUpdateTime || cond.lastTransitionTime, ctx.generatedAt) : ctx.generatedAt,
-      ctx.generatedAt
-    );
+      sample: `${namespace}/${name} ${line}`,
+      ref: apiRef(path, `/items/${i}/status/conditions`),
+      firstSeen: cond?.lastUpdateTime || cond?.lastTransitionTime
+    });
   });
 }
 
@@ -766,19 +692,13 @@ function applyBackups(ctx: RuleContext, items: any[], path: string): void {
       line += ' Stalled=True';
     }
 
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      'RancherBackupFailed',
-      'error',
-      undefined,
-      undefined,
-      line,
-      apiRef(path, `/items/${i}/status/conditions`),
-      ready ? isoOr(ready.lastTransitionTime || ready.lastUpdateTime, ctx.generatedAt) : ctx.generatedAt,
-      ctx.generatedAt
-    );
+    addObservation(ctx, {
+      pattern: 'RancherBackupFailed',
+      severity: 'error',
+      sample: line,
+      ref: apiRef(path, `/items/${i}/status/conditions`),
+      firstSeen: ready?.lastTransitionTime || ready?.lastUpdateTime
+    });
   });
 }
 
@@ -796,19 +716,12 @@ function applyLifecycle(
 ): void {
   const { eom, daysToEom, eol, daysToEol } = lifecycle || {};
   const add = (pattern: string, severity: Severity, detail: string, since?: string) =>
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      `${product}${pattern}`,
+    addObservation(ctx, {
+      pattern: `${product}${pattern}`,
       severity,
-      undefined,
-      undefined,
-      `${product} ${version} ${detail}`,
-      '',
-      since,
-      ctx.generatedAt
-    );
+      sample: `${product} ${version} ${detail}`,
+      firstSeen: since
+    });
 
   if (daysToEol !== undefined && daysToEol < 0) {
     add('Eol', 'critical', `reached end of life on ${eol}`, eol);
@@ -831,17 +744,11 @@ function lifecycleDates(lifecycle: LifecycleDates | undefined): { eom?: string; 
 }
 
 function addUnsupported(ctx: RuleContext, pattern: string, sample: string): void {
-  addObservation(
-    ctx.observations,
-    ctx.clusterId,
-    ctx.generatedAt,
+  addObservation(ctx, {
     pattern,
-    'warning',
-    undefined,
-    undefined,
-    sample,
-    ''
-  );
+    severity: 'warning',
+    sample
+  });
 }
 
 // The nodes report `Harvester v1.9.1` as their OS. In the middle of an upgrade they
@@ -931,17 +838,11 @@ function collectRancher(
   const ctx: RuleContext = { clusterId: RANCHER_CLUSTER_ID, generatedAt, observations };
   const version = str(input.rancherVersion).trim();
   const fetchFailed = (sample: string) =>
-    addObservation(
-      observations,
-      ctx.clusterId,
-      generatedAt,
-      'FetchFailed',
-      'warning',
-      undefined,
-      undefined,
-      sample,
-      ''
-    );
+    addObservation(ctx, {
+      pattern: 'FetchFailed',
+      severity: 'warning',
+      sample
+    });
 
   // One sample per reason: they usually fail together, and samples are capped
   const missing = new Map<string, string[]>();
@@ -983,17 +884,13 @@ function addArgMismatch(ctx: RuleContext, pattern: string, arg: string, comparis
     return pods.slice(0, ARG_POD_CAP).join(', ') + (more > 0 ? ` and ${more} more` : '');
   });
 
-  addObservation(
-    ctx.observations,
-    ctx.clusterId,
-    ctx.generatedAt,
+  addObservation(ctx, {
     pattern,
-    'error',
-    CONTROL_PLANE_NAMESPACE,
-    undefined,
-    `--${arg} has ${comparison.groups.length} different values: ${groups.join(' / ')}`,
-    path
-  );
+    severity: 'error',
+    namespace: CONTROL_PLANE_NAMESPACE,
+    sample: `--${arg} has ${comparison.groups.length} different values: ${groups.join(' / ')}`,
+    ref: path
+  });
 }
 
 // `pods` is undefined when they were not or could not be read.
@@ -1008,17 +905,14 @@ function applyControlPlane(
   }
   const check = checkControlPlaneArgs(pods);
   for (const { pod, node, index, explicit } of check.anonymousPods) {
-    addObservation(
-      ctx.observations,
-      ctx.clusterId,
-      ctx.generatedAt,
-      'ApiServerAnonymousAuth',
-      'warning',
-      CONTROL_PLANE_NAMESPACE,
+    addObservation(ctx, {
+      pattern: 'ApiServerAnonymousAuth',
+      severity: 'warning',
+      namespace: CONTROL_PLANE_NAMESPACE,
       node,
-      `${pod} accepts anonymous requests: --anonymous-auth ${explicit ? 'is true' : 'is not set and defaults to true'}`,
-      apiRef(path, `/items/${index}/spec/containers`)
-    );
+      sample: `${pod} accepts anonymous requests: --anonymous-auth ${explicit ? 'is true' : 'is not set and defaults to true'}`,
+      ref: apiRef(path, `/items/${index}/spec/containers`)
+    });
   }
   addArgMismatch(ctx, 'ClusterCidrMismatch', 'cluster-cidr', check.clusterCidr, path);
   addArgMismatch(ctx, 'ServiceCidrMismatch', 'service-cluster-ip-range', check.serviceCidr, path);
@@ -1178,19 +1072,11 @@ async function collectCluster(
         return;
       }
 
-      addObservation(
-        observations,
-        clusterId,
-        generatedAt,
-        'FetchFailed',
-        'warning',
-        undefined,
-        undefined,
-        `${source.args.resource}: ${outcome.error}`,
-        '',
-        generatedAt,
-        generatedAt
-      );
+      addObservation(ctx, {
+        pattern: 'FetchFailed',
+        severity: 'warning',
+        sample: `${source.args.resource}: ${outcome.error}`
+      });
 
       return;
     }
