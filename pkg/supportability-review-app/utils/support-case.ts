@@ -14,6 +14,50 @@ export function descriptionLength(description: string): number {
   return Array.from(description).length;
 }
 
+export interface SupportCase {
+  number: string;
+  createdAt: string;
+  // The start of the description
+  summary: string;
+}
+
+// listSupportCases returns the newest cases created with the API key of the operator, the
+// newest first.
+export async function listSupportCases(): Promise<SupportCase[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CASE_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${CHAT_BACKEND_URL}cases`, {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error((await relayErrorMessage(response)) || `HTTP ${response.status}`);
+    }
+    const cases = (await response.json())?.data;
+
+    if (!Array.isArray(cases)) {
+      throw new Error('the reply has no list of cases');
+    }
+
+    return cases.map((c) => ({
+      number: String(c.case_number),
+      createdAt: String(c.created_at || ''),
+      summary: String(c.summary || '')
+    }));
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error('no answer in time', { cause: err });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // createSupportCase returns the number of the new case.
 export async function createSupportCase(description: string): Promise<number> {
   const controller = new AbortController();

@@ -426,7 +426,10 @@ sr:
     removeFile: 'Remove {name}'
     existing: Existing case
     new: New case
-    number: Case Number
+    case: Case
+    option: '{number} ({created}) {summary}'
+    noCases: There are no cases yet. Create a new one.
+    listFailed: 'The cases could not be listed: {error}'
     confirmExisting: 'These files will be sent to the Liz API and attached to case {number}:'
     confirmNew: 'A new case will be created with this description, and these files will be sent to the Liz API and attached to it:'
     upload: Upload
