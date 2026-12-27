@@ -9,15 +9,14 @@ import { getVersionInfo } from '@shell/utils/version';
 import { Banner } from '@components/Banner';
 import { SUPPORTABILITY_REVIEW_CRD_IDS, SUPPORTABILITY_REVIEW_STORE, SR_APP_PAGES } from '../config/types';
 import { createRoute } from '../utils/custom-routing';
-import { buildFindings } from '../utils/health-findings';
-import { bundleDataUrl, HEALTH_CHECK_LABEL, HEALTH_CHECK_LABEL_VALUE, isRancherPrime } from '../utils/review-bundle';
+import healthRuns from '../mixins/health-runs';
+import { dateTimeFormat } from '../utils/date-format';
+import { isRancherPrime } from '../utils/review-bundle';
 import { helperData } from '../utils/helper-data';
 import { kubernetesSupport } from '../utils/k8s-support';
+import { isNodeReady } from '../utils/node-conditions';
 import { loadProductRegistrations, productRegistration } from '../utils/product-registration';
 import { buildOverviewItems, restItems, sortByUrgency, topItems } from '../utils/overview';
-
-const DATE_FORMAT = 'date-format';
-const TIME_FORMAT = 'time-format';
 
 // The dashboard's three designs, numbered 1 to 3. The mockup's C prefix
 // stood for its Community edition, and it went out with the Edition
@@ -93,27 +92,12 @@ const BENEFIT_ICONS = {
     '<path d="M10 2v7.5L4.6 18.6A2 2 0 0 0 6.3 21h11.4a2 2 0 0 0 1.7-2.4L14 9.5V2"/><path d="M8.5 2h7"/><path d="M7 15h10"/>'
 };
 
-// The latest completed run is followed, the way the Engine page does it
-function bundleState(bundle) {
-  return bundle.status?.display?.state || 'pending';
-}
-
-function createdAt(bundle) {
-  return Date.parse(bundle.metadata?.creationTimestamp) || 0;
-}
-
-function nodeConditions(node) {
-  return node.status?.internalNodeStatus?.conditions || node.status?.conditions || [];
-}
-
-function isNodeReady(node) {
-  return nodeConditions(node).some((c) => c.type === 'Ready' && c.status === 'True');
-}
-
 export default {
   name: 'DashboardView',
 
   components: { Banner },
+
+  mixins: [healthRuns],
 
   data() {
     return {
@@ -126,12 +110,7 @@ export default {
       // null while /rancherversion is being read; the Prime upsell banner is
       // shown only when it says this is not a Rancher Prime build
       isPrime: null,
-      refreshing: false,
-      // The latest completed run's analyzer report; null until it has been read
-      report: null,
-      reportBundleId: null,
-      reportError: null,
-      loadingReport: false
+      refreshing: false
     };
   },
 
@@ -195,34 +174,6 @@ export default {
       return this.nodesError ? [] : this.$store.getters['management/all'](MANAGEMENT.NODE) || [];
     },
 
-    healthBundles() {
-      const all = this.$store.getters['management/all'](SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE) || [];
-
-      return all
-        .filter((b) => b.metadata?.labels?.[HEALTH_CHECK_LABEL] === HEALTH_CHECK_LABEL_VALUE)
-        .sort((a, b) => createdAt(b) - createdAt(a));
-    },
-
-    latestBundle() {
-      return this.healthBundles[0] || null;
-    },
-
-    latestState() {
-      return this.latestBundle ? bundleState(this.latestBundle) : null;
-    },
-
-    isRunning() {
-      return this.latestState === 'pending' || this.latestState === 'running';
-    },
-
-    latestCompleted() {
-      return this.healthBundles.find((b) => bundleState(b) === 'completed') || null;
-    },
-
-    reportBundle() {
-      return this.latestCompleted;
-    },
-
     rancherVersion() {
       return getVersionInfo(this.$store).displayVersion;
     },
@@ -239,10 +190,6 @@ export default {
       return { path: '/c/_/settings/registration' };
     },
 
-    findings() {
-      return buildFindings(this.report);
-    },
-
     certEvents() {
       const read = this.$store.getters[`${SUPPORTABILITY_REVIEW_STORE}/certEvents`];
       const out = {};
@@ -255,7 +202,7 @@ export default {
     },
 
     dateTimeFormat() {
-      return `${this.$store.getters['prefs/get'](DATE_FORMAT)} ${this.$store.getters['prefs/get'](TIME_FORMAT)}`;
+      return dateTimeFormat(this.$store.getters);
     },
 
     lastScan() {
@@ -452,15 +399,6 @@ export default {
   },
 
   watch: {
-    'reportBundle.id': {
-      handler(id) {
-        if (id && id !== this.reportBundleId) {
-          this.loadReport(id);
-        }
-      },
-      immediate: true
-    },
-
     // A cluster added while the page is open needs its certificate expiry
     // events read, like on the Cluster Summary page
     clusterIds(ids, oldIds) {
@@ -495,43 +433,6 @@ export default {
         this.$store.dispatch(`${SUPPORTABILITY_REVIEW_STORE}/fetchHelperData`, { name: 'rancher2k8s', force: true }),
         ...this.clusterIds.map((id) => this.$store.dispatch(`${SUPPORTABILITY_REVIEW_STORE}/fetchCertEvents`, id))
       ]);
-    },
-
-    async loadReport(id) {
-      const current = () => this.reportBundle?.id === id;
-
-      this.loadingReport = true;
-      this.reportError = null;
-
-      try {
-        const response = await fetch(bundleDataUrl(id));
-
-        if (!response.ok) {
-          throw new Error(`HTTP error! Status: ${response.status}`);
-        }
-
-        const report = await response.json();
-
-        if (!current()) {
-          return;
-        }
-
-        this.report = report;
-        this.reportBundleId = id;
-      } catch (err) {
-        if (!current()) {
-          return;
-        }
-
-        console.error('Failed to load the health check report:', err);
-        this.report = null;
-        this.reportBundleId = null;
-        this.reportError = err.message || String(err);
-      } finally {
-        if (current()) {
-          this.loadingReport = false;
-        }
-      }
     },
 
     async refresh() {

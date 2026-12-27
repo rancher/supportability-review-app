@@ -11,6 +11,7 @@
 import { daysUntilDate } from './cert-expiry';
 import { EOL_CRITICAL_DAYS, EOL_WARNING_DAYS, kubernetesLifecycle } from './k8s-lifecycle';
 import { kubernetesSupport } from './k8s-support';
+import { nodeConditions } from './node-conditions';
 import type { CertEventRecord } from './cert-expiry';
 import type { Finding } from './health-findings';
 import type { EomEol, Rancher2K8s } from './helper-data';
@@ -104,10 +105,6 @@ const SEVERITY_OF: Record<Finding['severity'], OverviewSeverity> = {
 // Node conditions that are a problem when their status is True, as on the
 // Manager & Cluster Summary page
 const PRESSURE_CONDITIONS = ['MemoryPressure', 'DiskPressure', 'PIDPressure', 'NetworkUnavailable'];
-
-function nodeConditions(node: any): any[] {
-  return node.status?.internalNodeStatus?.conditions || node.status?.conditions || [];
-}
 
 /** Which of the pressure conditions the node currently reports as True */
 export function nodePressures(node: any): string[] {
