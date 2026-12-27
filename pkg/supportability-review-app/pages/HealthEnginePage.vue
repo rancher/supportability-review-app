@@ -9,14 +9,9 @@ import { BadgeState } from '@components/BadgeState';
 import { SUPPORTABILITY_REVIEW_CRD_IDS } from '../config/types';
 import HealthSettingsPanel from '../components/HealthSettingsPanel.vue';
 import HealthRunProgress from '../components/HealthRunProgress.vue';
-import {
-  HEALTH_CHECK_LABEL,
-  HEALTH_CHECK_LABEL_VALUE,
-  HEALTH_CHECK_KEEP,
-  bundleDataUrl,
-  bundleFileUrl,
-  createHealthCheckBundle
-} from '../utils/review-bundle';
+import healthRuns, { bundleState } from '../mixins/health-runs';
+import { dateTimeFormat } from '../utils/date-format';
+import { HEALTH_CHECK_KEEP, bundleFileUrl, createHealthCheckBundle } from '../utils/review-bundle';
 import {
   DEFAULT_HEALTH_SETTINGS,
   SCHEDULES,
@@ -27,12 +22,7 @@ import {
   loadHealthStatus,
   saveHealthSettings
 } from '../utils/health-settings';
-import { SEVERITIES, buildFindings, clusterErrors } from '../utils/health-findings';
-
-// The names of the user's date and time format preferences (DATE_FORMAT and TIME_FORMAT
-// of @shell/store/prefs, which can't be imported here: it fails the extension's type check)
-const DATE_FORMAT = 'date-format';
-const TIME_FORMAT = 'time-format';
+import { SEVERITIES, clusterErrors } from '../utils/health-findings';
 
 // Set by the operator on the runs it starts on the schedule
 const TRIGGER_LABEL = 'sr.cattle.io/trigger';
@@ -56,15 +46,6 @@ const SEVERITY_COLORS = {
   passed: 'bg-success'
 };
 
-function createdAt(bundle) {
-  return Date.parse(bundle.metadata?.creationTimestamp) || 0;
-}
-
-// The operator's status.display.state; a bundle it has not picked up yet has none
-function bundleState(bundle) {
-  return bundle.status?.display?.state || 'pending';
-}
-
 export default {
   name: 'HealthEnginePage',
 
@@ -77,6 +58,8 @@ export default {
     HealthSettingsPanel,
     HealthRunProgress
   },
+
+  mixins: [healthRuns],
 
   data() {
     // A link from another page can name the run to show (the Liz page does);
@@ -106,11 +89,6 @@ export default {
       // the newest completed run, and an id that matches no completed run falls
       // back to it through `reportBundle`
       selectedBundleId: typeof run === 'string' && run ? run : null,
-      // The analyzer report of `reportBundleId`
-      report: null,
-      reportBundleId: null,
-      reportError: null,
-      loadingReport: false,
       filters: { errorHigh: true, errorMedium: true, errorLow: true, warning: true, passed: false },
       expanded: {}
     };
@@ -147,27 +125,6 @@ export default {
   },
 
   computed: {
-    // Read from the store, so the state of a run updates through the websocket watch
-    healthBundles() {
-      const all = this.$store.getters['management/all'](SUPPORTABILITY_REVIEW_CRD_IDS.REVIEW_BUNDLE) || [];
-
-      return all
-        .filter((b) => b.metadata?.labels?.[HEALTH_CHECK_LABEL] === HEALTH_CHECK_LABEL_VALUE)
-        .sort((a, b) => createdAt(b) - createdAt(a));
-    },
-
-    latestBundle() {
-      return this.healthBundles[0] || null;
-    },
-
-    latestState() {
-      return this.latestBundle ? bundleState(this.latestBundle) : null;
-    },
-
-    isRunning() {
-      return this.latestState === 'pending' || this.latestState === 'running';
-    },
-
     latestFailed() {
       return this.latestState === 'error';
     },
@@ -184,16 +141,6 @@ export default {
       return this.latestState === 'running' ? this.latestBundle.status?.display?.message || '' : '';
     },
 
-    // The runs with results, newest first; failed runs have none
-    completedBundles() {
-      return this.healthBundles.filter((b) => bundleState(b) === 'completed');
-    },
-
-    // The newest run with results; an older one while a new run is in progress or failed
-    latestCompleted() {
-      return this.completedBundles[0] || null;
-    },
-
     // The run whose results are shown: the one picked in the selector, or the newest when
     // none is picked or the picked one has been deleted
     reportBundle() {
@@ -207,7 +154,7 @@ export default {
     },
 
     dateTimeFormat() {
-      return `${this.$store.getters['prefs/get'](DATE_FORMAT)} ${this.$store.getters['prefs/get'](TIME_FORMAT)}`;
+      return dateTimeFormat(this.$store.getters);
     },
 
     scanOptions() {
@@ -356,10 +303,6 @@ export default {
       };
     },
 
-    findings() {
-      return buildFindings(this.report);
-    },
-
     errors() {
       return clusterErrors(this.report);
     },
@@ -385,13 +328,9 @@ export default {
   },
 
   watch: {
-    'reportBundle.id': {
-      handler(id) {
-        if (id && id !== this.reportBundleId) {
-          this.loadReport(id);
-        }
-      },
-      immediate: true
+    // The rows of another report
+    report() {
+      this.expanded = {};
     },
 
     'latestCompleted.id': {
@@ -437,49 +376,6 @@ export default {
         );
       } finally {
         this.pruning = false;
-      }
-    },
-
-    async loadReport(id) {
-      // Whether this request is still the one the view is on: a newer selection
-      // (the selector moved, or the run this was linked from is gone) owns the
-      // view now, and a response arriving after it must not overwrite theirs.
-      const current = () => this.reportBundle?.id === id;
-
-      this.loadingReport = true;
-      this.reportError = null;
-
-      try {
-        const response = await fetch(bundleDataUrl(id));
-
-        if (!response.ok) {
-          throw new Error(`HTTP error! Status: ${response.status}`);
-        }
-
-        const report = await response.json();
-
-        if (!current()) {
-          return;
-        }
-
-        this.report = report;
-        this.reportBundleId = id;
-        this.expanded = {};
-      } catch (err) {
-        if (!current()) {
-          return;
-        }
-
-        console.error('Failed to load the health check report:', err);
-        // The table shows the selected run's report or nothing; keeping the
-        // previous run's under the new one's name is worse than an empty state.
-        this.report = null;
-        this.reportBundleId = null;
-        this.reportError = err.message || String(err);
-      } finally {
-        if (current()) {
-          this.loadingReport = false;
-        }
       }
     },
 

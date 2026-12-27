@@ -23,13 +23,10 @@ import {
   streamChatAnswer,
   trimHistory
 } from '../utils/chat';
+import { dateTimeFormat } from '../utils/date-format';
 import { fetchHelperData } from '../utils/helper-data';
 import { buildKubectlDigest, DIGEST_HELPER_DATA, HARVESTER_PROVIDER } from '../utils/kubectl-digest';
 import { rancherVersion } from '../utils/upgrade-warnings';
-
-// The names of the user's date and time format preferences, as on the Engine page
-const DATE_FORMAT = 'date-format';
-const TIME_FORMAT = 'time-format';
 
 // How often the backend store health and the Liz API relay are polled
 // for the banner.
@@ -130,7 +127,7 @@ export default {
 
   computed: {
     dateTimeFormat() {
-      return `${this.$store.getters['prefs/get'](DATE_FORMAT)} ${this.$store.getters['prefs/get'](TIME_FORMAT)}`;
+      return dateTimeFormat(this.$store.getters);
     },
 
     clusterNames() {

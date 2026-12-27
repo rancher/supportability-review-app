@@ -16,6 +16,7 @@ import { createRoute } from '../utils/custom-routing';
 import { loadProductRegistrations, productRegistration } from '../utils/product-registration';
 import { helperData } from '../utils/helper-data';
 import { kubernetesSupport } from '../utils/k8s-support';
+import { isNodeReady, nodeConditions } from '../utils/node-conditions';
 
 const REGISTRATION_COLORS = {
   registered: 'bg-success',
@@ -25,14 +26,6 @@ const REGISTRATION_COLORS = {
 
 // Node conditions that are reported as a problem when their status is True
 const PRESSURE_CONDITIONS = ['MemoryPressure', 'DiskPressure', 'PIDPressure', 'NetworkUnavailable'];
-
-function nodeConditions(node) {
-  return node.status?.internalNodeStatus?.conditions || node.status?.conditions || [];
-}
-
-function isNodeReady(node) {
-  return nodeConditions(node).some((c) => c.type === 'Ready' && c.status === 'True');
-}
 
 export default {
   name: 'ClusterSummaryPage',
