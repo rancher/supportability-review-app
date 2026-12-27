@@ -491,6 +491,16 @@ sr:
       created: 'Case {number} has been created.'
       failed: 'The case could not be created: {error}'
       close: Close
+      bundles:
+        attach: Collect log bundles and attach them to the case
+        busy: Log bundles are being collected already. Wait until that has finished to attach new ones.
+        confirm: 'After the case has been created, these log bundles will be collected, sent to the Liz API and attached to it. They are not saved on your PC:'
+        started: The log bundles are being collected and will be attached to the case. The Liz page shows the progress.
+        notStarted: The log bundles were not collected, because another collection is running. Add them later with Upload to Case on the Log Downloads page.
+        title: 'Log bundles for case {number}'
+        allAttached: 'The upload has finished: {total, plural, =1 {the log bundle is} other {all # log bundles are}} attached to case {number}.'
+        someAttached: 'The upload to case {number} has ended with {attached} of {total} log bundles attached. Not attached:'
+        keepOpen: This takes some minutes. You can use other pages of Rancher, but do not close or reload this browser tab.
     pill:
       external: External • AI Service
       notConfigured: AI Service • Not Configured

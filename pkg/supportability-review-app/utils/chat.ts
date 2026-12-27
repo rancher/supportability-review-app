@@ -4,6 +4,7 @@
 // AI is the Liz API, or another one that the chart of the operator names. The
 // browser reaches the relay through the Rancher service proxy.
 
+import { reactive } from 'vue';
 import { KubectlApprovalRequest, KubectlApprover } from './kubectl';
 import type { AnonymousAuth, ArgMatch } from './control-plane-args';
 import { CHAT_BACKEND_URL, getJson, relayErrorMessage } from './review-bundle';
@@ -250,6 +251,9 @@ export type PendingCase = {
   description: string;
   // eslint-disable-next-line no-unused-vars
   finish: (outcome: CaseOutcome) => void;
+  /** Adds what became of the log bundles to the conversation, long after finish */
+  // eslint-disable-next-line no-unused-vars
+  reportBundles: (text: string) => void;
 };
 
 // A conversation message as the Liz page keeps it. While an answer streams, the
@@ -316,7 +320,8 @@ export class ChatError extends Error {
 
 // buildChatHistory reads the completed turns of the conversation in order.
 // Messages still streaming are not part of the history — their content is not
-// final, and the next completed answer carries it.
+// final, and the next completed answer carries it. The report on the log bundles follows
+// an answer without a question, so it joins that turn: some models want the roles to alternate.
 export function buildChatHistory(messages: ChatMessage[]): ChatHistoryTurn[] {
   const turns: ChatHistoryTurn[] = [];
 
@@ -327,7 +332,13 @@ export function buildChatHistory(messages: ChatMessage[]): ChatHistoryTurn[] {
     if (m.streaming) {
       continue;
     }
-    turns.push({ role: m.role, content: m.content });
+    const last = turns[turns.length - 1];
+
+    if (m.role === 'assistant' && last?.role === 'assistant') {
+      last.content = [last.content, m.content].filter(Boolean).join('\n\n');
+    } else {
+      turns.push({ role: m.role, content: m.content });
+    }
   }
 
   return turns;
@@ -847,6 +858,15 @@ export function createCaseProposer(message: ChatMessage, signal: AbortSignal): C
               message.createdCases = [...(message.createdCases || []), outcome.caseNumber];
             }
             resolve(outcome);
+          },
+          reportBundles: (text) => {
+            // The same proxy as in the data of the page, so that the page sees the new message
+            const messages = reactive(conversation) as ChatMessage[];
+
+            // Not after a reset: the case belongs to a conversation that is gone
+            if (messages.includes(message)) {
+              messages.push({ role: 'assistant', content: text });
+            }
           }
         }
       ];

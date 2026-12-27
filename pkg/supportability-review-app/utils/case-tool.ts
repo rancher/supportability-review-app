@@ -10,7 +10,9 @@ export const CASE_TOOL = {
     description:
       'Propose a support case. Call it only when the user asks to create or open a case. ' +
       'It shows the description to the user, who edits it and then creates the case or not; ' +
-      'the result says which, with the case number. Do not ask for a confirmation in the chat first.',
+      'the result says which, with the case number. ' +
+      'In the same dialog the user can choose to have log bundles collected and attached to the case; you cannot attach them. ' +
+      'Do not ask for a confirmation in the chat first.',
     parameters: {
       type: 'object',
       properties: {
@@ -39,6 +41,8 @@ export type CaseOutcome = {
   caseNumber?: number;
   /** Why the last attempt to create it failed */
   error?: string | null;
+  /** Set when the user chose to attach log bundles: what, and whether the collection has started */
+  bundles?: { started: boolean; label: string };
 };
 
 /** Shows the description to the user, and waits until the case is created or refused */
@@ -59,12 +63,25 @@ export async function executeCaseToolCall(call: { arguments: string }, propose?:
   if (!propose) {
     return 'error: a case cannot be created here';
   }
-  const { caseNumber, error } = await propose(description.trim());
+  const { caseNumber, error, bundles } = await propose(description.trim());
 
   if (caseNumber !== undefined) {
+    let attached = 'No log bundles were attached.';
+
+    if (bundles?.started) {
+      attached =
+        `The user chose to attach log bundles (${bundles.label}). They are being collected and uploaded now, which takes some minutes; ` +
+        'the top of this page shows the progress. Do not say that they are attached already; a message in this chat will tell the user the result.';
+    } else if (bundles) {
+      attached =
+        'The user chose to attach log bundles, but they could not be collected because another collection is running. ' +
+        'They can be added later with Upload to Case on the Log Downloads page. Tell the user this.';
+    }
+
     return (
       `The user created the case. Its number is ${caseNumber}. Tell the user the number, and that this feature is being tested: ` +
-      'the case does not reach SUSE Support. The user may have changed the description.'
+      'the case does not reach SUSE Support. The user may have changed the description. ' +
+      attached
     );
   }
   if (error) {
