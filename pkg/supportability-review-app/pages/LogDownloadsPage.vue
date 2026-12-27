@@ -6,6 +6,7 @@ import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import { Checkbox } from '@components/Form/Checkbox';
 import { Banner } from '@components/Banner';
+import CaseUploadDialog from '../components/CaseUploadDialog';
 import {
   collectNodeBundles,
   getLogDownloadsSettings,
@@ -70,11 +71,12 @@ function nodeRoles(node) {
 export default {
   name: 'LogDownloadsPage',
 
-  components: { Loading, LabeledSelect, LabeledInput, Checkbox, Banner },
+  components: { Loading, LabeledSelect, LabeledInput, Checkbox, Banner, CaseUploadDialog },
 
   data() {
     return {
       pageState,
+      showUpload: false,
       clusters: [],
       nodes: [],
       nodesLoading: false,
@@ -459,6 +461,14 @@ export default {
       <div class="footer">
         <div class="target">{{ targetLabel }}</div>
         <div class="buttons">
+          <button
+            type="button"
+            class="btn role-secondary"
+            data-testid="sr-log-downloads-upload"
+            @click="showUpload = true">
+            <i class="icon icon-upload" />
+            {{ t('sr.logDownloads.upload') }}
+          </button>
           <button type="button" class="btn role-secondary" :disabled="pageState.running" @click="reset">
             {{ t('sr.logDownloads.reset') }}
           </button>
@@ -484,6 +494,8 @@ export default {
         </div>
       </div>
     </div>
+
+    <CaseUploadDialog v-if="showUpload" @close="showUpload = false" />
   </div>
 </template>
 
