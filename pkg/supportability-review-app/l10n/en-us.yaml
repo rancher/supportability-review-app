@@ -74,6 +74,8 @@ sr:
     phaseCollecting: Collecting logs
     phaseDownloading: Downloading bundle
     phaseReceiving: Reading bundle from the node
+    sizeUnknown: The size of the bundle on the node could not be read. Try again.
+    incomplete: 'The connection to the node broke: only { received } of { size } bytes of the bundle arrived. Try again.'
     phaseUploading: 'Uploading bundle to case { number } ({ percent }%)'
     completed: 'Downloaded { filename }'
     uploaded: 'Attached { filename } to case { number }'

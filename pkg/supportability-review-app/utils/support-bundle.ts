@@ -348,6 +348,27 @@ function execCollect(pod: any, command: string[], signal?: AbortSignal): Promise
   });
 }
 
+// Reads the tarball and checks that all of it arrived: a connection that breaks looks the same
+// as a cat that is done. The path is only printed once the tarball is complete, so its size no
+// longer changes.
+async function readTarball(model: any, pod: any, path: string, signal?: AbortSignal): Promise<Blob> {
+  const output = (await (await execCollect(pod, ['stat', '-c', '%s', path], signal)).text()).trim();
+
+  // The line break is not checked, so a size that was cut off only leads to the error below.
+  if (!/^[1-9]\d*$/.test(output)) {
+    throw new Error(t(model, 'sr.supportBundle.sizeUnknown'));
+  }
+  const size = Number(output);
+  const data = await execCollect(pod, ['cat', path], signal);
+
+  if (data.size !== size) {
+    console.error(`[SR] incomplete tarball from ${pod.id}: ${data.size} of ${size} bytes`);
+    throw new Error(t(model, 'sr.supportBundle.incomplete', { received: data.size, size }));
+  }
+
+  return data;
+}
+
 function buildFilename(tarballPath: string, nodeName: string): string {
   const original = tarballPath.split('/').pop() || '';
   // The script tags the archive with -cluster (or -node) when it collects only
@@ -724,7 +745,7 @@ export async function collectNodeBundle(
         t(ctx, upload ? 'sr.supportBundle.phaseReceiving' : 'sr.supportBundle.phaseDownloading'),
         PHASE_PROGRESS.downloading
       );
-      const data = await execCollect(pod, ['cat', tarballPath], signal);
+      const data = await readTarball(ctx, pod, tarballPath, signal);
       const filename = buildFilename(tarballPath, nodeName);
 
       if (upload) {
