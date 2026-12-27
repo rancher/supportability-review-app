@@ -68,12 +68,17 @@ sr:
   supportBundle:
     daysLabel: Collect logs from the last N days
     taskTitle: 'Support Bundle: { node }'
-    phaseQueued: Queued, waiting for a download slot
+    phaseQueued: Queued, waiting for a transfer slot
     phaseStarting: Starting collector pod
     phaseStartingPod: Waiting for collector pod to start
     phaseCollecting: Collecting logs
     phaseDownloading: Downloading bundle
+    phaseReceiving: Reading bundle from the node
+    phaseUploading: 'Uploading bundle to case { number } ({ percent }%)'
     completed: 'Downloaded { filename }'
+    uploaded: 'Attached { filename } to case { number }'
+    uploadCancelled: Cancelled, no bundle attached
+    uploadTooLarge: The bundle is larger than 2 GiB and cannot be uploaded. Collect the logs of fewer days.
     failed: 'Failed: { error }'
     cancelled: Cancelled, no bundle downloaded
   dashboard:
@@ -390,7 +395,7 @@ sr:
     banner: Log bundles are collected by a temporary pod on each node and streamed to your browser through the Rancher proxy. Nothing is sent outside your Rancher environment unless you upload a bundle to a support case.
     stepCluster: Select Cluster
     stepNode: Select Node
-    stepDownload: Download Bundle
+    stepDownload: Download or Upload Bundle
     clusterLabel: Select Cluster
     clusterHint: Choose Rancher Manager (local) or any managed downstream Kubernetes cluster.
     clusterOption: '{ name } ({ provider } — { version })'
@@ -412,32 +417,29 @@ sr:
     cancelling: Cancelling…
     download: Download
     upload: Upload to Case
+    retryUpload: Retry Upload
+    caseNumber: 'Case {number}'
     obfuscateLabel: Obfuscate IPv4 address and hostname
     scopeCluster: cluster info
     scopeNode: node info
     scopeBoth: cluster + node info
     noNotificationCenter: Rancher versions before 2.12 have no Notification Center, so progress is only shown on this page. Keep this page open until the download finishes.
   caseUpload:
-    title: Upload Bundles to a Case
-    testOnly: This feature is being tested. The case and the files are stored on the server of the Liz API only, the files for 7 days, and do not reach SUSE Support. Do not upload customer data, passwords or tokens. Log bundles can hold all of them.
-    files: Bundles of the last download (up to 2 GiB each)
-    emptyFile: The file is empty.
-    tooLarge: The file is larger than 2 GiB.
+    title: Upload to Case
+    testOnly: This feature is being tested. The case and the bundles are stored on the server of the Liz API only, the bundles for 7 days, and do not reach SUSE Support. Do not upload customer data, passwords or tokens. Log bundles can hold all of them.
+    needsHttps: Bundles can only be uploaded when Rancher is opened over HTTPS.
     existing: Existing case
     new: New case
     case: Case
     option: '{number} ({created}) {summary}'
     noCases: There are no cases yet. Create a new one.
     listFailed: 'The cases could not be listed: {error}'
-    confirmExisting: 'These files will be sent to the Liz API and attached to case {number}:'
-    confirmNew: 'A new case will be created with this description, and these files will be sent to the Liz API and attached to it:'
-    upload: Upload
+    listAgain: Try Again
+    target: '{target}, logs of the last {days, plural, =1 {day} other {# days}}'
+    confirmExisting: 'The log bundles of this target will be collected, sent to the Liz API and attached to case {number}. They are not saved on your PC.'
+    confirmNew: 'A new case will be created with the description below. Then the log bundles of this target will be collected, sent to the Liz API and attached to the case. They are not saved on your PC.'
+    upload: Collect and Upload
     createAndUpload: Create Case and Upload
-    cancelUpload: Cancel Upload
-    cancelled: Cancelled, not attached
-    retry: Retry
-    done: 'The files have been attached to case {number}.'
-    incomplete: 'Some files were not attached to case {number}.'
   liz:
     title: Liz
     subtitle: AI Assistant • External AI (Data Is Sent Outside)
