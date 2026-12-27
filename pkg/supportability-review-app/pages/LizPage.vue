@@ -15,6 +15,7 @@ import {
   cancelActiveAnswers,
   conversation,
   createApprover,
+  createCaseProposer,
   fetchChatHealth,
   fetchRelayStatus,
   prepareAnswer,
@@ -216,6 +217,17 @@ export default {
     // The relay answers, and says that nothing has been set
     unconfigured() {
       return !!this.health && !this.health.relay.model && this.health.relay.error === null;
+    },
+
+    // The first support case Liz proposes, shown in the dialog until the user decides
+    pendingCase() {
+      for (const m of this.messages) {
+        if (m.pendingCases?.length) {
+          return m.pendingCases[0];
+        }
+      }
+
+      return null;
     },
 
     questionBytes() {
@@ -447,7 +459,8 @@ export default {
           createApprover(msg, controller.signal),
           (line) => {
             msg.toolCall = line;
-          }
+          },
+          createCaseProposer(msg, controller.signal)
         );
       } catch (err) {
         if (controller.signal.aborted && !(err instanceof ChatError && err.code === 'llm_timeout')) {
@@ -471,6 +484,15 @@ export default {
         // say that too rather than sit at "asking the model".
         msg.content = this.t('sr.liz.answer.empty');
       }
+    },
+
+    // The stage of an answer, or what it waits for the user to do
+    stageOf(message) {
+      if (message.pendingCases?.length) {
+        return 'case';
+      }
+
+      return message.approvals?.length ? 'approval' : message.stage;
     },
 
     stageLabel(stage) {
@@ -532,6 +554,12 @@ export default {
       </div>
     </div>
 
+    <!-- One at a time: a case the user is writing comes before one Liz proposes -->
+    <LizCaseDialog
+      v-if="pendingCase && !showCase"
+      :key="pendingCase.id"
+      v-model:description="pendingCase.description"
+      :finish="pendingCase.finish" />
     <LizCaseDialog v-if="showCase" v-model:description="caseDescription" @close="showCase = false" />
 
     <Banner v-if="schemaMissing" color="warning">
@@ -563,7 +591,7 @@ export default {
             <div v-else-if="m.content" class="liz-msg-content">{{ m.content }}</div>
             <div v-if="m.streaming" class="liz-msg-stage" data-testid="sr-liz-stage">
               <i class="icon icon-spinner icon-spin" />
-              {{ stageLabel(m.approvals?.length ? 'approval' : m.stage) }}
+              {{ stageLabel(stageOf(m)) }}
             </div>
             <div
               v-if="m.streaming && m.toolCall"
@@ -599,6 +627,10 @@ export default {
                   {{ t('sr.liz.approval.allow') }}
                 </button>
               </div>
+            </div>
+            <div v-for="number in m.createdCases" :key="number" class="liz-msg-case" data-testid="sr-liz-created-case">
+              <i class="icon icon-checkmark" />
+              {{ t('sr.liz.case.created', { number: String(number) }) }}
             </div>
             <div v-if="m.error" class="liz-msg-error" data-testid="sr-liz-answer-error">
               {{ errorText(m.error) }}
@@ -841,6 +873,11 @@ export default {
           justify-content: flex-end;
           gap: 8px;
         }
+      }
+
+      .liz-msg-case {
+        font-size: 13px;
+        font-weight: bold;
       }
 
       .liz-msg-error {
