@@ -11,8 +11,11 @@ import {
   collectNodeBundles,
   getLogDownloadsSettings,
   hasNotificationCenter,
-  storeContext
+  storeContext,
+  t as translate,
+  uploadProgress
 } from '../utils/support-bundle';
+import { MAX_ATTACHMENT_BYTES, attachFile } from '../utils/case-attachment';
 
 const ALL_NODES = '__all__';
 const DEFAULT_DAYS = 7;
@@ -32,6 +35,9 @@ const pageState = reactive({
   nodeName: null,
   days: DEFAULT_DAYS,
   obfuscate: DEFAULT_OBFUSCATE,
+  // Set when the bundles go to a support case instead of the PC
+  caseNumber: null,
+  // A run whose upload failed keeps its bundle in `file`, to try again without collecting
   runs: []
 });
 
@@ -92,11 +98,11 @@ export default {
     this.clusters = (clusters || []).filter((c) => c.state === 'active');
 
     const requested = this.$route.query?.cluster;
-    const keepBundles = this.bundles.length > 0 && (!requested || requested === pageState.clusterId);
+    const keepFailed = this.canRetryUpload && (!requested || requested === pageState.clusterId);
 
-    if (pageState.running || keepBundles) {
+    if (pageState.running || keepFailed) {
       // Reopened while a download started before leaving the page is still
-      // running, or its bundles can still be uploaded to a case: keep its
+      // running, or a failed upload can be tried again: keep its
       // selection, settings and progress, just refresh the node list so the
       // node select shows labels instead of the bare value.
       if (pageState.clusterId) {
@@ -199,14 +205,13 @@ export default {
       );
     },
 
-    // The bundles of the last download. They stay in the browser until the next download, another
-    // selection or a reload.
-    bundles() {
-      return pageState.runs.filter((r) => r.file).map((r) => r.file);
+    canRetryUpload() {
+      return !pageState.running && pageState.runs.some((r) => r.file);
     },
 
-    canUpload() {
-      return !pageState.running && this.bundles.length > 0;
+    // The number of days that will be used, whatever is in the input
+    days() {
+      return Math.min(MAX_DAYS, Math.max(1, Math.floor(Number(pageState.days)) || DEFAULT_DAYS));
     },
 
     canDownload() {
@@ -287,12 +292,23 @@ export default {
       this.selectCluster(initial?.id || null);
     },
 
-    async download() {
+    download() {
+      return this.collect(null);
+    },
+
+    upload(caseNumber) {
+      this.showUpload = false;
+
+      return this.collect(caseNumber);
+    },
+
+    // Collects the bundles and saves them on the PC, or uploads them when there is a case number.
+    async collect(caseNumber) {
       if (!this.canDownload) {
         return;
       }
 
-      const days = Math.min(MAX_DAYS, Math.max(1, Math.floor(Number(pageState.days)) || DEFAULT_DAYS));
+      const days = this.days;
       const cluster = this.cluster;
       const nodes = [...this.targetNodes];
       // The run outlives this component when the page is navigated away
@@ -325,7 +341,9 @@ export default {
       pageState.days = days;
       pageState.running = true;
       pageState.cancelling = false;
+      pageState.caseNumber = caseNumber;
       controller = new AbortController();
+      const { signal } = controller;
       pageState.runs = nodes.map((node) => ({
         node: node.metadata.name,
         scopeLabel: this.t(scopeLabelKeys[scopeFor(node)]),
@@ -347,8 +365,26 @@ export default {
           {
             notify,
             obfuscate,
-            signal: controller.signal,
+            signal,
             concurrency,
+            upload: caseNumber
+              ? {
+                  caseNumber,
+                  send: async (i, file, onSent) => {
+                    if (file.size > MAX_ATTACHMENT_BYTES) {
+                      throw new Error(translate(ctx, 'sr.supportBundle.uploadTooLarge'));
+                    }
+                    try {
+                      await attachFile(caseNumber, file, { signal, onProgress: onSent });
+                    } catch (err) {
+                      if (!signal.aborted) {
+                        pageState.runs[i] = { ...pageState.runs[i], file };
+                      }
+                      throw err;
+                    }
+                  }
+                }
+              : undefined,
             onProgress: (i, p) => {
               pageState.runs[i] = { ...pageState.runs[i], ...p };
             }
@@ -359,6 +395,56 @@ export default {
         pageState.cancelling = false;
         controller = null;
       }
+    },
+
+    // Sends the bundles again whose upload failed, one after the other. Like collect(), it must
+    // not touch the instance once started.
+    async retryUpload() {
+      if (!this.canRetryUpload) {
+        return;
+      }
+
+      const ctx = this.ctx;
+      const { caseNumber, runs } = pageState;
+      const update = (i, change) => {
+        runs[i] = { ...runs[i], ...change };
+      };
+      const failed = runs.map((run, i) => ({ i, file: run.file })).filter(({ file }) => file);
+
+      pageState.running = true;
+      pageState.cancelling = false;
+      controller = new AbortController();
+      const { signal } = controller;
+      const show = (i, file, sent) => {
+        const { progress, message } = uploadProgress(ctx, caseNumber, sent, file.size);
+
+        update(i, { state: 'running', progress, message });
+      };
+
+      failed.forEach(({ i, file }) => show(i, file, 0));
+
+      for (const { i, file } of failed) {
+        try {
+          await attachFile(caseNumber, file, { signal, onProgress: (sent) => show(i, file, sent) });
+          update(i, {
+            state: 'success',
+            progress: 100,
+            message: translate(ctx, 'sr.supportBundle.uploaded', { filename: file.name, number: caseNumber }),
+            file: null
+          });
+        } catch (err) {
+          // Still there after a cancel as well: the bundle has already been collected
+          update(i, {
+            state: signal.aborted ? 'cancelled' : 'error',
+            message: signal.aborted
+              ? translate(ctx, 'sr.supportBundle.uploadCancelled')
+              : translate(ctx, 'sr.supportBundle.failed', { error: err?.message || String(err) })
+          });
+        }
+      }
+      pageState.running = false;
+      pageState.cancelling = false;
+      controller = null;
     },
 
     // Stops every run of the current download: each collect notices the abort
@@ -450,6 +536,9 @@ export default {
         </div>
 
         <div v-if="pageState.runs.length" class="status-box" :class="{ done: finished }">
+          <strong v-if="pageState.caseNumber" data-testid="sr-log-downloads-case">
+            {{ t('sr.logDownloads.caseNumber', { number: pageState.caseNumber }) }}
+          </strong>
           <div v-for="run in pageState.runs" :key="run.node" class="status-row">
             <div class="status-title">
               <span>
@@ -475,9 +564,17 @@ export default {
         <div class="target">{{ targetLabel }}</div>
         <div class="buttons">
           <button
+            v-if="canRetryUpload"
             type="button"
             class="btn role-secondary"
-            :disabled="!canUpload"
+            data-testid="sr-log-downloads-retry-upload"
+            @click="retryUpload">
+            {{ t('sr.logDownloads.retryUpload') }}
+          </button>
+          <button
+            type="button"
+            class="btn role-secondary"
+            :disabled="!canDownload"
             data-testid="sr-log-downloads-upload"
             @click="showUpload = true">
             <i class="icon icon-upload" />
@@ -509,7 +606,12 @@ export default {
       </div>
     </div>
 
-    <CaseUploadDialog v-if="showUpload" :files="bundles" @close="showUpload = false" />
+    <CaseUploadDialog
+      v-if="showUpload"
+      :target-label="targetLabel"
+      :days="days"
+      @close="showUpload = false"
+      @start="upload" />
   </div>
 </template>
 

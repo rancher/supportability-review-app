@@ -374,10 +374,11 @@ const PHASE_PROGRESS = {
   starting: 5,
   startingPod: 15,
   collecting: 50,
-  downloading: 85
+  downloading: 85,
+  uploading: 90
 };
 
-function t(model: any, key: string, args?: Record<string, any>): string {
+export function t(model: any, key: string, args?: Record<string, any>): string {
   return model.$rootGetters['i18n/t'](key, args);
 }
 
@@ -453,8 +454,6 @@ export interface BundleProgress {
   // stopped, instead of pretending the bar reached an end)
   progress?: number;
   filename?: string;
-  // The downloaded bundle, with state 'success'. The page can attach it to a support case.
-  file?: File;
 }
 
 export interface DownloadSlotGate {
@@ -569,6 +568,14 @@ export function createDownloadGate(slots: number): DownloadSlotGate {
   };
 }
 
+// Sends a collected bundle to a support case instead of saving it on the PC.
+export interface BundleUpload {
+  caseNumber: string;
+  // `index` is the one of the node in the targets, `onSent` takes the number of bytes that arrived
+  // eslint-disable-next-line no-unused-vars
+  send: (index: number, file: File, onSent: (sent: number) => void) => Promise<void>;
+}
+
 export interface CollectBundleOptions {
   // Show progress in the Rancher Notification Center (Rancher 2.12+)
   notify?: boolean;
@@ -585,11 +592,32 @@ export interface CollectBundleOptions {
   // Limits how many bundle downloads stream at once across nodes. Collection
   // itself is not limited; waits for a slot report 'queued' in the meantime.
   downloadGate?: DownloadSlotGate;
+  // Upload the bundle instead of saving it. The download slot is kept until it has arrived, so
+  // that only a few bundles are in the memory of the browser at once.
+  upload?: BundleUpload;
+  // The index of the node, for upload.send
+  index?: number;
+}
+
+// The progress of an upload, which fills the rest of the bar after the bundle has been collected.
+export function uploadProgress(
+  ctx: any,
+  caseNumber: string,
+  sent: number,
+  size: number
+): { percent: number; progress: number; message: string } {
+  const percent = size ? Math.floor((sent / size) * 100) : 0;
+
+  return {
+    percent,
+    progress: PHASE_PROGRESS.uploading + Math.floor((percent * (100 - PHASE_PROGRESS.uploading)) / 100),
+    message: t(ctx, 'sr.supportBundle.phaseUploading', { number: caseNumber, percent })
+  };
 }
 
 // Collects a support bundle from one node of `cluster` (a management.cattle.io.cluster
-// model) and downloads it in the browser. `ctx` is anything with $dispatch and
-// $rootGetters: a resource model, or storeContext() for a page.
+// model) and saves it on the PC, or uploads it to a support case. `ctx` is
+// anything with $dispatch and $rootGetters: a resource model, or storeContext() for a page.
 export async function collectNodeBundle(
   ctx: any,
   cluster: any,
@@ -598,7 +626,16 @@ export async function collectNodeBundle(
   imageRegistry: string,
   opts: CollectBundleOptions = {}
 ): Promise<void> {
-  const { notify = true, onProgress, obfuscate = false, scope = 'both', signal, downloadGate } = opts;
+  const {
+    notify = true,
+    onProgress,
+    obfuscate = false,
+    scope = 'both',
+    signal,
+    downloadGate,
+    upload,
+    index = 0
+  } = opts;
   const podName = `log-collector-${nodeName}-${Math.random().toString(36).slice(2, 7)}`;
   const podId = `${LOG_COLLECTOR_NAMESPACE}/${podName}`;
   const title = t(ctx, 'sr.supportBundle.taskTitle', { node: nodeName });
@@ -619,6 +656,27 @@ export async function collectNodeBundle(
     onProgress?.({ state: 'queued', message, progress });
     if (notify) {
       await updateTask(ctx, podName, message, progress);
+    }
+  };
+
+  const sendBundle = async (file: File, { caseNumber, send }: BundleUpload): Promise<void> => {
+    let shown = -1;
+    const show = (sent: number) => {
+      const { percent, progress, message } = uploadProgress(ctx, caseNumber, sent, file.size);
+
+      // Thousands of parts, but only a new percentage is worth showing. 100 is shown as success.
+      if (percent !== shown && percent < 100) {
+        shown = percent;
+        report(message, progress).catch((e) => console.warn('[SR] could not show the upload progress:', e));
+      }
+    };
+
+    show(0);
+    try {
+      await send(index, file, show);
+    } catch (err) {
+      checkCancelled(signal);
+      throw err;
     }
   };
 
@@ -662,23 +720,26 @@ export async function collectNodeBundle(
         );
       }
 
-      await report(t(ctx, 'sr.supportBundle.phaseDownloading'), PHASE_PROGRESS.downloading);
+      await report(
+        t(ctx, upload ? 'sr.supportBundle.phaseReceiving' : 'sr.supportBundle.phaseDownloading'),
+        PHASE_PROGRESS.downloading
+      );
       const data = await execCollect(pod, ['cat', tarballPath], signal);
+      const filename = buildFilename(tarballPath, nodeName);
+
+      if (upload) {
+        await sendBundle(new File([data], filename), upload);
+      } else {
+        downloadBlob(data, filename);
+      }
       releaseDownloadSlot?.();
       releaseDownloadSlot = undefined;
+      console.log(`[SR] ${upload ? 'uploaded' : 'downloaded'} ${filename} (${data.size} bytes)`);
 
-      const filename = buildFilename(tarballPath, nodeName);
-      downloadBlob(data, filename);
-      console.log(`[SR] downloaded ${filename} (${data.size} bytes)`);
-
-      const message = t(ctx, 'sr.supportBundle.completed', { filename });
-      onProgress?.({
-        state: 'success',
-        message,
-        progress: 100,
-        filename,
-        file: new File([data], filename, { type: data.type })
-      });
+      const message = upload
+        ? t(ctx, 'sr.supportBundle.uploaded', { filename, number: upload.caseNumber })
+        : t(ctx, 'sr.supportBundle.completed', { filename });
+      onProgress?.({ state: 'success', message, progress: 100, filename });
       if (notify) {
         await completeTask(ctx, podName, title, message);
       }
@@ -688,7 +749,7 @@ export async function collectNodeBundle(
   } catch (err: any) {
     if (isBundleCancelled(err)) {
       console.log(`[SR] support bundle collection cancelled for node ${nodeName}`);
-      const message = t(ctx, 'sr.supportBundle.cancelled');
+      const message = t(ctx, upload ? 'sr.supportBundle.uploadCancelled' : 'sr.supportBundle.cancelled');
       onProgress?.({ state: 'cancelled', message });
       if (notify) {
         await cancelTask(ctx, podName, title, message);
@@ -729,6 +790,8 @@ export interface CollectNodeBundlesOptions {
   // Max nodes downloading their bundles at the same time. Collection itself
   // runs on all nodes in parallel. Defaults to DEFAULT_LOG_DOWNLOADS_CONCURRENCY.
   concurrency?: number;
+  // Upload the bundles to a support case instead of saving them on the PC
+  upload?: BundleUpload;
   // Called for every phase change of a node, with its index in targets. A node
   // waiting for a download slot reports 'queued' first, after its collection has
   // finished.
@@ -749,7 +812,7 @@ export async function collectNodeBundles(
   imageRegistry: string,
   opts: CollectNodeBundlesOptions = {}
 ): Promise<void> {
-  const { notify = true, obfuscate = false, signal, concurrency, onProgress } = opts;
+  const { notify = true, obfuscate = false, signal, concurrency, upload, onProgress } = opts;
   const downloadGate = createDownloadGate(parseConcurrency(concurrency));
 
   await Promise.all(
@@ -760,6 +823,8 @@ export async function collectNodeBundles(
         scope: target.scope,
         signal,
         downloadGate,
+        upload,
+        index,
         onProgress: (p) => onProgress?.(index, p)
       })
     )

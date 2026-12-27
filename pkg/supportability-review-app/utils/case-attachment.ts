@@ -139,9 +139,14 @@ async function sendParts(path: string, file: File, { signal, onProgress }: Attac
   }
 }
 
+// Whether this browser can attach files: hashing the parts needs a page opened over HTTPS.
+export function canAttach(): boolean {
+  return !!globalThis.crypto?.subtle;
+}
+
 // attachFile sends one file to a case. When it fails or is cancelled, what has arrived is removed.
 export async function attachFile(caseNumber: string, file: File, options: AttachOptions = {}): Promise<void> {
-  if (!globalThis.crypto?.subtle) {
+  if (!canAttach()) {
     throw new Error('the browser only allows this when Rancher is opened over HTTPS');
   }
   const { signal } = options;
