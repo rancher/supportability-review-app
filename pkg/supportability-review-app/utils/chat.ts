@@ -7,6 +7,8 @@
 import { KubectlApprovalRequest, KubectlApprover } from './kubectl';
 import type { AnonymousAuth, ArgMatch } from './control-plane-args';
 import { CHAT_BACKEND_URL, getJson, relayErrorMessage } from './review-bundle';
+import { CASE_TOOL, CASE_TOOL_NAME, executeCaseToolCall } from './case-tool';
+import type { CaseOutcome, CaseProposer } from './case-tool';
 import {
   executeKubectlToolCall,
   KUBECTL_API_RESOURCES_TOOL,
@@ -183,6 +185,9 @@ const SYSTEM_PROMPT =
   'answer without it and say that you could not check it. ' +
   'Tool calls are limited: request independent reads together in one reply, do not repeat a read, ' +
   'and answer as soon as you have enough. ' +
+  'When the user asks to create or open a support case, call create_support_case; read what is missing with the kubectl tools first. ' +
+  'If neither the conversation nor the request says what the problem is, ask that instead. ' +
+  'Say that a case was created only when the result of create_support_case says so, and never write a case number from anywhere else. ' +
   'When none of these gives a basis, say "I cannot determine from the detected errors", in the language of your answer. ' +
   'Cite errors with their E<id>. ' +
   'Answer in the language of the latest user question, whatever the language of the digest, the tool results ' +
@@ -213,7 +218,7 @@ export type LlmChatRequest = {
   messages: LlmChatMessage[];
   stream: boolean;
   temperature: number;
-  /** Tool definitions; CHAT_TOOLS carries the kubectl, notes and documentation tools */
+  /** Tool definitions; CHAT_TOOLS carries the kubectl, notes, documentation and support case tools */
   tools?: any[];
 };
 
@@ -227,7 +232,8 @@ export const CHAT_TOOLS = [
   LONGHORN_NOTES_TOOL,
   HARVESTER_NOTES_TOOL,
   DOCS_SEARCH_TOOL,
-  DOCS_READ_TOOL
+  DOCS_READ_TOOL,
+  CASE_TOOL
 ];
 
 /** A read that waits for the user, shown under the answer that asked for it */
@@ -235,6 +241,15 @@ export type PendingApproval = KubectlApprovalRequest & {
   id: string;
   // eslint-disable-next-line no-unused-vars
   decide: (allowed: boolean) => void;
+};
+
+/** A support case Liz proposes, which the page shows in the case dialog */
+export type PendingCase = {
+  id: number;
+  /** The user edits it in the dialog */
+  description: string;
+  // eslint-disable-next-line no-unused-vars
+  finish: (outcome: CaseOutcome) => void;
 };
 
 // A conversation message as the Liz page keeps it. While an answer streams, the
@@ -252,6 +267,9 @@ export type ChatMessage = {
   /** Why it failed, in the words of the failure; shown under the error */
   errorDetail?: string | null;
   approvals?: PendingApproval[];
+  pendingCases?: PendingCase[];
+  /** The numbers of the cases created during this answer */
+  createdCases?: number[];
 };
 
 // The conversation and the active answer requests, at module scope. The Liz
@@ -794,6 +812,47 @@ export function createApprover(message: ChatMessage, signal: AbortSignal): Kubec
   };
 }
 
+let lastCaseId = 0;
+
+// The proposer of one answer: it puts each case into message.pendingCases and waits for the
+// page to call finish. They are part of the conversation, so a case still waits when the
+// user comes back from another page. An abort rejects the wait.
+export function createCaseProposer(message: ChatMessage, signal: AbortSignal): CaseProposer {
+  return (description) =>
+    new Promise<CaseOutcome>((resolve, reject) => {
+      const id = ++lastCaseId;
+      const close = () => {
+        signal.removeEventListener('abort', onAbort);
+        message.pendingCases = (message.pendingCases || []).filter((pending) => pending.id !== id);
+      };
+      const onAbort = () => {
+        close();
+        reject(new ChatError('cancelled', 'reset'));
+      };
+
+      if (signal.aborted) {
+        onAbort();
+
+        return;
+      }
+      signal.addEventListener('abort', onAbort);
+      message.pendingCases = [
+        ...(message.pendingCases || []),
+        {
+          id,
+          description,
+          finish: (outcome) => {
+            close();
+            if (outcome.caseNumber !== undefined) {
+              message.createdCases = [...(message.createdCases || []), outcome.caseNumber];
+            }
+            resolve(outcome);
+          }
+        }
+      ];
+    });
+}
+
 // streamChatAnswer streams the chat/completions responses of the relay through
 // the browser fetch and relays each content delta to onDelta. It runs a tool loop:
 // when the model returns tool_calls, each call is executed (the kubectl ones only
@@ -802,7 +861,7 @@ export function createApprover(message: ChatMessage, signal: AbortSignal): Kubec
 // the finish_reason of the final response (or stop when the endpoint closes
 // without one) and throws a ChatError with the §5.3 code on failure or timeout.
 // onToolCall gets the console's line about every finished tool call.
-// The time the user takes to answer approve does not count towards the timeout.
+// The time the user takes to answer approve or proposeCase does not count towards the timeout.
 export async function streamChatAnswer(
   request: LlmChatRequest,
   controller: AbortController,
@@ -811,7 +870,8 @@ export async function streamChatAnswer(
   allowedClusterIds?: string[],
   approve?: KubectlApprover,
   // eslint-disable-next-line no-unused-vars
-  onToolCall?: (line: string) => void
+  onToolCall?: (line: string) => void,
+  proposeCase?: CaseProposer
 ): Promise<string> {
   const url = `${CHAT_BACKEND_URL}chat/completions`;
   let timedOut = false;
@@ -834,21 +894,22 @@ export async function streamChatAnswer(
 
   startTimer();
 
-  // Several approvals can wait at once; the clock runs again after the last one
-  const approveUntimed: KubectlApprover | undefined =
-    approve &&
-    (async (approval) => {
-      if (waiting++ === 0) {
-        pauseTimer();
+  // Several requests can wait for the user at once; the clock runs again after the last one
+  const untimed = async <T>(wait: () => Promise<T>): Promise<T> => {
+    if (waiting++ === 0) {
+      pauseTimer();
+    }
+    try {
+      return await wait();
+    } finally {
+      if (--waiting === 0 && !controller.signal.aborted) {
+        startTimer();
       }
-      try {
-        return await approve(approval);
-      } finally {
-        if (--waiting === 0 && !controller.signal.aborted) {
-          startTimer();
-        }
-      }
-    });
+    }
+  };
+  const approveUntimed: KubectlApprover | undefined = approve && ((approval) => untimed(() => approve(approval)));
+  const proposeCaseUntimed: CaseProposer | undefined =
+    proposeCase && ((description) => untimed(() => proposeCase(description)));
 
   const abortError = (): ChatError => {
     if (timedOut) {
@@ -1044,10 +1105,15 @@ export async function streamChatAnswer(
         tool_calls: normalizedToolCalls
       });
 
-      const runTool = (call: { name: string; arguments: string }): Promise<string> =>
-        isNotesTool(call.name)
+      const runTool = (call: { name: string; arguments: string }): Promise<string> => {
+        if (call.name === CASE_TOOL_NAME) {
+          return executeCaseToolCall(call, proposeCaseUntimed);
+        }
+
+        return isNotesTool(call.name)
           ? executeNotesToolCall(call, controller.signal)
           : executeKubectlToolCall(call, allowedClusterIds, controller.signal, approveUntimed);
+      };
       const results = await Promise.all(
         // Every call needs a result, the ones over the limit as well
         normalizedToolCalls.map((call, index) => (index < allowedCalls ? runTool(call.function) : TOOL_LIMIT_RESULT))
@@ -1064,8 +1130,10 @@ export async function streamChatAnswer(
           content: results[index]
         });
         // The only trace of what the model read when an answer goes wrong
+        // Not the description of a case, which is long
+        const args = call.function.name === CASE_TOOL_NAME ? '' : ` ${call.function.arguments}`;
         const line =
-          `Liz tool round ${toolRound}: ${call.function.name} ${call.function.arguments} -> ` +
+          `Liz tool round ${toolRound}: ${call.function.name}${args} -> ` +
           (results[index].startsWith('error:') ? results[index] : `${results[index].length} chars`);
 
         console.info(line);

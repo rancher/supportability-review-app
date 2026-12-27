@@ -14,6 +14,12 @@ export default {
     description: {
       type: String,
       default: ''
+    },
+    // Set when Liz wrote the description: called once with what became of the case. A prop and
+    // not an event, because the answer of the API can arrive after the page has gone.
+    finish: {
+      type: Function,
+      default: null
     }
   },
 
@@ -25,6 +31,8 @@ export default {
       step: 'edit',
       sending: false,
       error: null,
+      // Kept when the user goes back to the text, unlike error
+      lastError: null,
       caseNumber: null
     };
   },
@@ -44,6 +52,14 @@ export default {
   },
 
   methods: {
+    close() {
+      if (this.finish) {
+        this.finish({ error: this.lastError });
+      } else {
+        this.$emit('close');
+      }
+    },
+
     back() {
       this.error = null;
       this.step = 'edit';
@@ -55,14 +71,24 @@ export default {
       }
       this.sending = true;
       this.error = null;
+      const finish = this.finish;
 
       try {
-        this.caseNumber = await createSupportCase(this.description);
+        const caseNumber = await createSupportCase(this.description);
+
+        if (finish) {
+          // The conversation shows the number
+          finish({ caseNumber });
+
+          return;
+        }
+        this.caseNumber = caseNumber;
         this.step = 'done';
         this.$emit('update:description', '');
       } catch (err) {
         console.error('Failed to create the support case:', err);
         this.error = err?.message || String(err);
+        this.lastError = this.error;
       } finally {
         this.sending = false;
       }
@@ -74,7 +100,7 @@ export default {
 </script>
 
 <template>
-  <AppModal name="sr-liz-case" :width="640" :click-to-close="false" :trigger-focus-trap="true" @close="$emit('close')">
+  <AppModal name="sr-liz-case" :width="640" :click-to-close="false" :trigger-focus-trap="true" @close="close">
     <div class="liz-case" data-testid="sr-liz-case">
       <h4 data-modal-title>{{ t('sr.liz.case.title') }}</h4>
 
@@ -83,7 +109,7 @@ export default {
           {{ t('sr.liz.case.created', { number: String(caseNumber) }) }}
         </Banner>
         <div class="liz-case-actions">
-          <button type="button" class="btn role-primary btn-sm" data-testid="sr-liz-case-close" @click="$emit('close')">
+          <button type="button" class="btn role-primary btn-sm" data-testid="sr-liz-case-close" @click="close">
             {{ t('sr.liz.case.close') }}
           </button>
         </div>
@@ -93,6 +119,7 @@ export default {
         <Banner color="warning">{{ t('sr.liz.case.testOnly') }}</Banner>
 
         <template v-if="step === 'edit'">
+          <Banner v-if="finish" color="info" data-testid="sr-liz-case-draft">{{ t('sr.liz.case.draftCheck') }}</Banner>
           <label for="sr-liz-case-description">{{ t('sr.liz.case.description') }}</label>
           <textarea
             id="sr-liz-case-description"
@@ -105,7 +132,7 @@ export default {
             {{ length }} / {{ $options.MAX_CASE_DESCRIPTION }}
           </div>
           <div class="liz-case-actions">
-            <button type="button" class="btn role-secondary btn-sm" @click="$emit('close')">
+            <button type="button" class="btn role-secondary btn-sm" data-testid="sr-liz-case-cancel" @click="close">
               {{ t('sr.liz.case.cancel') }}
             </button>
             <button
