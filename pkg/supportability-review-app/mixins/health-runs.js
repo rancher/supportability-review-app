@@ -73,6 +73,10 @@ export default {
       handler(id) {
         if (id && id !== this.reportBundleId) {
           this.loadReport(id);
+        } else {
+          // Back on the run already shown, or no run is left: a request still
+          // under way is for another run and does not clear this itself
+          this.loadingReport = false;
         }
       },
       immediate: true
