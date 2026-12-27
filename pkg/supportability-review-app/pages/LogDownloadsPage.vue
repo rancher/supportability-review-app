@@ -91,10 +91,14 @@ export default {
 
     this.clusters = (clusters || []).filter((c) => c.state === 'active');
 
-    if (pageState.running) {
+    const requested = this.$route.query?.cluster;
+    const keepBundles = this.bundles.length > 0 && (!requested || requested === pageState.clusterId);
+
+    if (pageState.running || keepBundles) {
       // Reopened while a download started before leaving the page is still
-      // running: keep its selection, settings and progress, just refresh the
-      // node list so the node select shows labels instead of the bare value.
+      // running, or its bundles can still be uploaded to a case: keep its
+      // selection, settings and progress, just refresh the node list so the
+      // node select shows labels instead of the bare value.
       if (pageState.clusterId) {
         this.loadNodes(pageState.clusterId, { defaultNode: false });
       }
@@ -102,7 +106,6 @@ export default {
       return;
     }
 
-    const requested = this.$route.query?.cluster;
     const initial =
       (requested && this.clusters.find((c) => c.id === requested)) ||
       this.clusters.find((c) => c.isLocal) ||
@@ -194,6 +197,16 @@ export default {
         pageState.runs.length > 0 &&
         pageState.runs.every((r) => r.state === 'success' || r.state === 'error' || r.state === 'cancelled')
       );
+    },
+
+    // The bundles of the last download. They stay in the browser until the next download, another
+    // selection or a reload.
+    bundles() {
+      return pageState.runs.filter((r) => r.file).map((r) => r.file);
+    },
+
+    canUpload() {
+      return !pageState.running && this.bundles.length > 0;
     },
 
     canDownload() {
@@ -464,6 +477,7 @@ export default {
           <button
             type="button"
             class="btn role-secondary"
+            :disabled="!canUpload"
             data-testid="sr-log-downloads-upload"
             @click="showUpload = true">
             <i class="icon icon-upload" />
@@ -495,7 +509,7 @@ export default {
       </div>
     </div>
 
-    <CaseUploadDialog v-if="showUpload" @close="showUpload = false" />
+    <CaseUploadDialog v-if="showUpload" :files="bundles" @close="showUpload = false" />
   </div>
 </template>
 

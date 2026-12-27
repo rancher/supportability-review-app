@@ -453,6 +453,8 @@ export interface BundleProgress {
   // stopped, instead of pretending the bar reached an end)
   progress?: number;
   filename?: string;
+  // The downloaded bundle, with state 'success'. The page can attach it to a support case.
+  file?: File;
 }
 
 export interface DownloadSlotGate {
@@ -670,7 +672,13 @@ export async function collectNodeBundle(
       console.log(`[SR] downloaded ${filename} (${data.size} bytes)`);
 
       const message = t(ctx, 'sr.supportBundle.completed', { filename });
-      onProgress?.({ state: 'success', message, progress: 100, filename });
+      onProgress?.({
+        state: 'success',
+        message,
+        progress: 100,
+        filename,
+        file: new File([data], filename, { type: data.type })
+      });
       if (notify) {
         await completeTask(ctx, podName, title, message);
       }

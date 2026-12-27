@@ -2,6 +2,7 @@
 import AppModal from '@shell/components/AppModal';
 import { Banner } from '@components/Banner';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
+import { Checkbox } from '@components/Form/Checkbox';
 import { RadioGroup } from '@components/Form/Radio';
 import { formatSi } from '@shell/utils/units';
 import { MAX_ATTACHMENT_BYTES, attachFile } from '../utils/case-attachment';
@@ -10,12 +11,20 @@ import { MAX_CASE_DESCRIPTION, createSupportCase, descriptionLength, listSupport
 const EXISTING = 'existing';
 const NEW = 'new';
 
-// The dialog that attaches downloaded log bundles to a support case, an existing or a new one:
+// The dialog that attaches the collected log bundles to a support case, an existing or a new one:
 // choose, check, send.
 export default {
   name: 'CaseUploadDialog',
 
-  components: { AppModal, Banner, LabeledSelect, RadioGroup },
+  components: { AppModal, Banner, Checkbox, LabeledSelect, RadioGroup },
+
+  props: {
+    // The bundles of the last download, as File objects
+    files: {
+      type: Array,
+      required: true
+    }
+  },
 
   emits: ['close'],
 
@@ -23,8 +32,14 @@ export default {
     return {
       // edit, confirm, sending or done
       step: 'edit',
-      // { file, sent, state: waiting | sending | success | error | cancelled, error }
-      items: [],
+      // state: waiting, sending, success, error or cancelled
+      items: this.files.map((file) => ({
+        file,
+        selected: !this.fileProblem(file),
+        sent: 0,
+        state: 'waiting',
+        error: null
+      })),
       target: EXISTING,
       cases: [],
       casesLoading: false,
@@ -81,12 +96,21 @@ export default {
       return this.isNew ? !this.tooLong && this.description.trim().length > 0 : !!this.caseNumber;
     },
 
+    selected() {
+      return this.items.filter((item) => item.selected);
+    },
+
+    // What the current step shows: everything to choose from, then only what was chosen
+    shownItems() {
+      return this.step === 'edit' ? this.items : this.selected;
+    },
+
     canReview() {
-      return this.validTarget && this.items.length > 0 && this.items.every(({ file }) => !this.fileProblem(file));
+      return this.validTarget && this.selected.length > 0;
     },
 
     allSent() {
-      return this.items.every((item) => item.state === 'success');
+      return this.selected.every((item) => item.state === 'success');
     },
 
     confirmText() {
@@ -116,20 +140,6 @@ export default {
       } finally {
         this.casesLoading = false;
       }
-    },
-
-    addFiles(event) {
-      for (const file of Array.from(event.target.files || [])) {
-        if (!this.items.some((item) => item.file.name === file.name && item.file.size === file.size)) {
-          this.items.push({ file, sent: 0, state: 'waiting', error: null });
-        }
-      }
-      // So that a removed file can be chosen again
-      event.target.value = '';
-    },
-
-    removeFile(index) {
-      this.items.splice(index, 1);
     },
 
     fileProblem(file) {
@@ -166,7 +176,7 @@ export default {
       this.controller = controller;
       this.step = 'sending';
       this.caseError = null;
-      const items = this.items.filter((item) => item.state !== 'success');
+      const items = this.selected.filter((item) => item.state !== 'success');
 
       items.forEach((item) => Object.assign(item, { sent: 0, state: 'waiting', error: null }));
 
@@ -221,16 +231,7 @@ export default {
       <h4 data-modal-title>{{ t('sr.caseUpload.title') }}</h4>
       <Banner v-if="step !== 'done'" color="warning">{{ t('sr.caseUpload.testOnly') }}</Banner>
 
-      <template v-if="step === 'edit'">
-        <label for="sr-case-upload-files">{{ t('sr.caseUpload.files') }}</label>
-        <input
-          id="sr-case-upload-files"
-          type="file"
-          multiple
-          accept=".gz,.tgz"
-          data-testid="sr-case-upload-files"
-          @change="addFiles" />
-      </template>
+      <div v-if="step === 'edit'">{{ t('sr.caseUpload.files') }}</div>
       <pre v-else-if="step === 'confirm' && isNew" data-testid="sr-case-upload-preview">{{ description }}</pre>
 
       <div v-if="step === 'confirm'" data-testid="sr-case-upload-confirm">{{ confirmText }}</div>
@@ -241,23 +242,22 @@ export default {
         {{ t(allSent ? 'sr.caseUpload.done' : 'sr.caseUpload.incomplete', { number: caseNumber }) }}
       </Banner>
 
-      <ul v-if="items.length">
-        <li v-for="(item, i) in items" :key="`${item.file.name}-${item.file.size}`">
+      <ul>
+        <li v-for="item in shownItems" :key="item.file.name">
           <div class="file">
             <i v-if="item.state === 'sending'" class="icon icon-spinner icon-spin text-info" />
             <i v-else-if="item.state === 'success'" class="icon icon-checkmark text-success" />
             <i v-else-if="item.state === 'error'" class="icon icon-error text-error" />
-            <span class="name">{{ item.file.name }}</span>
+            <Checkbox
+              v-if="step === 'edit'"
+              v-model:value="item.selected"
+              class="name"
+              :label="item.file.name"
+              :disabled="!!fileProblem(item.file)"
+              data-testid="sr-case-upload-file" />
+            <span v-else class="name">{{ item.file.name }}</span>
             <span class="size">{{ fileSize(item.file) }}</span>
             <span v-if="step === 'sending' || step === 'done'">{{ percent(item) }}%</span>
-            <button
-              v-if="step === 'edit'"
-              type="button"
-              class="btn role-link btn-sm"
-              :aria-label="t('sr.caseUpload.removeFile', { name: item.file.name }, true)"
-              @click="removeFile(i)">
-              <i class="icon icon-close" />
-            </button>
           </div>
           <div v-if="fileProblem(item.file) || item.error" class="text-error">
             {{ fileProblem(item.file) || item.error }}

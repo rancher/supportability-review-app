@@ -420,10 +420,9 @@ sr:
   caseUpload:
     title: Upload Bundles to a Case
     testOnly: This feature is being tested. The case and the files are stored on the server of the Liz API only, the files for 7 days, and do not reach SUSE Support. Do not upload customer data, passwords or tokens. Log bundles can hold all of them.
-    files: Downloaded bundles (.tar.gz, up to 2 GiB each)
+    files: Bundles of the last download (up to 2 GiB each)
     emptyFile: The file is empty.
     tooLarge: The file is larger than 2 GiB.
-    removeFile: 'Remove {name}'
     existing: Existing case
     new: New case
     case: Case
