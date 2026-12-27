@@ -3,6 +3,7 @@ import { MANAGEMENT } from '@shell/config/types';
 import Loading from '@shell/components/Loading';
 import { isHarvesterCluster } from '@shell/utils/cluster';
 import { Banner } from '@components/Banner';
+import LizBundleStatus from '../components/LizBundleStatus.vue';
 import LizCaseDialog from '../components/LizCaseDialog.vue';
 import LizDigestPanel from '../components/LizDigestPanel.vue';
 import LizMarkdown from '../components/LizMarkdown.vue';
@@ -50,6 +51,7 @@ export default {
   components: {
     Loading,
     Banner,
+    LizBundleStatus,
     LizCaseDialog,
     LizDigestPanel,
     LizMarkdown
@@ -559,8 +561,11 @@ export default {
       v-if="pendingCase && !showCase"
       :key="pendingCase.id"
       v-model:description="pendingCase.description"
-      :finish="pendingCase.finish" />
+      :finish="pendingCase.finish"
+      :report-bundles="pendingCase.reportBundles" />
     <LizCaseDialog v-if="showCase" v-model:description="caseDescription" @close="showCase = false" />
+
+    <LizBundleStatus />
 
     <Banner v-if="schemaMissing" color="warning">
       <div v-clean-html="t('product.notInstalledOrNoSchema', {}, true)" />

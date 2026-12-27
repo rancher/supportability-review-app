@@ -1,5 +1,4 @@
 <script>
-import { reactive } from 'vue';
 import { MANAGEMENT } from '@shell/config/types';
 import Loading from '@shell/components/Loading';
 import LabeledSelect from '@shell/components/form/LabeledSelect';
@@ -8,71 +7,21 @@ import { Checkbox } from '@components/Form/Checkbox';
 import { Banner } from '@components/Banner';
 import CaseUploadDialog from '../components/CaseUploadDialog';
 import {
-  collectNodeBundles,
-  getLogDownloadsSettings,
-  hasNotificationCenter,
-  storeContext,
-  t as translate,
-  uploadProgress
-} from '../utils/support-bundle';
-import { MAX_ATTACHMENT_BYTES, attachFile } from '../utils/case-attachment';
-
-const ALL_NODES = '__all__';
-const DEFAULT_DAYS = 7;
-const MAX_DAYS = 365;
-const DEFAULT_OBFUSCATE = true;
-
-// The settings and the run in progress live at module scope, outside the
-// component. A download keeps running when the page is navigated away from
-// (leaving only destroys the component, not the async work), so reopening the
-// page shows the settings it was started with and its progress, Download stays
-// disabled until the run finishes, and Cancel can stop a run that was started
-// before the page was reopened. A browser reload still resets it.
-const pageState = reactive({
-  running: false,
-  cancelling: false,
-  clusterId: null,
-  nodeName: null,
-  days: DEFAULT_DAYS,
-  obfuscate: DEFAULT_OBFUSCATE,
-  // Set when the bundles go to a support case instead of the PC
-  caseNumber: null,
-  // A run whose upload failed keeps its bundle in `file`, to try again without collecting
-  runs: []
-});
-
-// Not part of the reactive state: the page only needs to know running /
-// cancelling, and abort() works without being tracked.
-let controller = null;
-
-function isReady(node) {
-  return (node.status?.conditions || []).some((c) => c.type === 'Ready' && c.status === 'True');
-}
-
-function isControlPlane(node) {
-  const labels = node.metadata?.labels || {};
-
-  return (
-    labels['node-role.kubernetes.io/control-plane'] === 'true' || labels['node-role.kubernetes.io/master'] === 'true'
-  );
-}
-
-function nodeRoles(node) {
-  const labels = node.metadata?.labels || {};
-  const roles = [];
-
-  if (isControlPlane(node)) {
-    roles.push('roleControlPlane');
-  }
-  if (labels['node-role.kubernetes.io/etcd'] === 'true') {
-    roles.push('roleEtcd');
-  }
-  if (labels['node-role.kubernetes.io/worker'] === 'true' || !roles.length) {
-    roles.push('roleWorker');
-  }
-
-  return roles;
-}
+  ALL_NODES,
+  DEFAULT_DAYS,
+  DEFAULT_OBFUSCATE,
+  bundleRun,
+  canRetryUpload,
+  cancelBundleRun,
+  clusterOptions,
+  loadNodes,
+  nodeOptions,
+  retryBundleUpload,
+  startBundleRun,
+  targetLabel,
+  validDays
+} from '../utils/bundle-run';
+import { hasNotificationCenter, storeContext } from '../utils/support-bundle';
 
 export default {
   name: 'LogDownloadsPage',
@@ -81,7 +30,8 @@ export default {
 
   data() {
     return {
-      pageState,
+      // Shared with the run, which goes on without the page (utils/bundle-run.ts)
+      pageState: bundleRun,
       showUpload: false,
       clusters: [],
       nodes: [],
@@ -98,15 +48,15 @@ export default {
     this.clusters = (clusters || []).filter((c) => c.state === 'active');
 
     const requested = this.$route.query?.cluster;
-    const keepFailed = this.canRetryUpload && (!requested || requested === pageState.clusterId);
+    const keepFailed = this.canRetryUpload && (!requested || requested === bundleRun.clusterId);
 
-    if (pageState.running || keepFailed) {
+    if (bundleRun.running || keepFailed) {
       // Reopened while a download started before leaving the page is still
       // running, or a failed upload can be tried again: keep its
       // selection, settings and progress, just refresh the node list so the
       // node select shows labels instead of the bare value.
-      if (pageState.clusterId) {
-        this.loadNodes(pageState.clusterId, { defaultNode: false });
+      if (bundleRun.clusterId) {
+        this.loadNodes(bundleRun.clusterId, { defaultNode: false });
       }
 
       return;
@@ -132,90 +82,48 @@ export default {
     },
 
     cluster() {
-      return this.clusters.find((c) => c.id === pageState.clusterId);
+      return this.clusters.find((c) => c.id === bundleRun.clusterId);
     },
 
     clusterOptions() {
-      return this.clusters.map((c) => ({
-        value: c.id,
-        label: this.t('sr.logDownloads.clusterOption', {
-          name: c.nameDisplay,
-          provider: c.provisionerDisplay,
-          version: c.kubernetesVersion
-        })
-      }));
+      return clusterOptions(this.clusters, (...args) => this.t(...args));
     },
 
     nodeOptions() {
-      if (!this.nodes.length) {
-        return [];
-      }
-
-      const ready = this.nodes.filter(isReady).length;
-      const options = [
-        {
-          value: ALL_NODES,
-          label: this.t('sr.logDownloads.allNodes', { ready, total: this.nodes.length })
-        }
-      ];
-
-      this.nodes.forEach((n) => {
-        const name = n.metadata.name;
-
-        options.push({
-          value: name,
-          label: this.t('sr.logDownloads.nodeOption', {
-            name,
-            roles: nodeRoles(n)
-              .map((r) => this.t(`sr.logDownloads.${r}`))
-              .join(' + '),
-            status: this.t(isReady(n) ? 'sr.logDownloads.ready' : 'sr.logDownloads.notReady')
-          })
-        });
-      });
-
-      return options;
+      return nodeOptions(this.nodes, (...args) => this.t(...args));
     },
 
     targetNodes() {
-      if (pageState.nodeName === ALL_NODES) {
+      if (bundleRun.nodeName === ALL_NODES) {
         return this.nodes;
       }
 
-      return pageState.nodeName
-        ? [this.nodes.find((n) => n.metadata.name === pageState.nodeName) || { metadata: { name: pageState.nodeName } }]
+      return bundleRun.nodeName
+        ? [this.nodes.find((n) => n.metadata.name === bundleRun.nodeName) || { metadata: { name: bundleRun.nodeName } }]
         : [];
     },
 
     targetLabel() {
-      if (!this.cluster || !pageState.nodeName) {
-        return '';
-      }
-
-      return this.t('sr.logDownloads.target', {
-        cluster: this.cluster.nameDisplay,
-        node: pageState.nodeName === ALL_NODES ? this.t('sr.logDownloads.allNodesShort') : pageState.nodeName
-      });
+      return targetLabel(this.cluster, bundleRun.nodeName, (...args) => this.t(...args));
     },
 
     finished() {
       return (
-        pageState.runs.length > 0 &&
-        pageState.runs.every((r) => r.state === 'success' || r.state === 'error' || r.state === 'cancelled')
+        bundleRun.runs.length > 0 &&
+        bundleRun.runs.every((r) => r.state === 'success' || r.state === 'error' || r.state === 'cancelled')
       );
     },
 
     canRetryUpload() {
-      return !pageState.running && pageState.runs.some((r) => r.file);
+      return canRetryUpload();
     },
 
-    // The number of days that will be used, whatever is in the input
     days() {
-      return Math.min(MAX_DAYS, Math.max(1, Math.floor(Number(pageState.days)) || DEFAULT_DAYS));
+      return validDays(bundleRun.days);
     },
 
     canDownload() {
-      return !pageState.running && !!this.cluster && this.targetNodes.length > 0;
+      return !bundleRun.running && !!this.cluster && this.targetNodes.length > 0;
     },
 
     // Static: cluster and node are always preselected, so every step is shown as done.
@@ -226,15 +134,15 @@ export default {
 
   methods: {
     selectCluster(id) {
-      if (pageState.running) {
+      if (bundleRun.running) {
         return;
       }
 
-      pageState.clusterId = id;
-      pageState.nodeName = null;
+      bundleRun.clusterId = id;
+      bundleRun.nodeName = null;
       this.nodes = [];
       this.nodesError = null;
-      pageState.runs = [];
+      bundleRun.runs = [];
 
       this.loadNodes(id);
     },
@@ -248,21 +156,16 @@ export default {
 
       this.nodesLoading = true;
       try {
-        const res = await this.$store.dispatch('management/request', {
-          url: `/k8s/clusters/${encodeURIComponent(id)}/v1/nodes`
-        });
+        const nodes = await loadNodes(this.$store, id);
 
         if (request !== this.nodesRequest) {
           return;
         }
 
-        // The collector runs a bash script, so it can only be scheduled on Linux nodes.
-        this.nodes = (res?.data || [])
-          .filter((n) => n.metadata?.labels?.['kubernetes.io/os'] !== 'windows')
-          .sort((a, b) => a.metadata.name.localeCompare(b.metadata.name));
+        this.nodes = nodes;
 
-        if (defaultNode && !pageState.running) {
-          pageState.nodeName = this.nodes.length ? ALL_NODES : null;
+        if (defaultNode && !bundleRun.running) {
+          bundleRun.nodeName = this.nodes.length ? ALL_NODES : null;
         }
       } catch (err) {
         if (request === this.nodesRequest) {
@@ -276,19 +179,19 @@ export default {
     },
 
     selectNode(name) {
-      if (pageState.running) {
+      if (bundleRun.running) {
         return;
       }
 
-      pageState.nodeName = name;
-      pageState.runs = [];
+      bundleRun.nodeName = name;
+      bundleRun.runs = [];
     },
 
     reset() {
       const initial = this.clusters.find((c) => c.isLocal) || this.clusters[0];
 
-      pageState.days = DEFAULT_DAYS;
-      pageState.obfuscate = DEFAULT_OBFUSCATE;
+      bundleRun.days = DEFAULT_DAYS;
+      bundleRun.obfuscate = DEFAULT_OBFUSCATE;
       this.selectCluster(initial?.id || null);
     },
 
@@ -302,163 +205,30 @@ export default {
       return this.collect(caseNumber);
     },
 
-    // Collects the bundles and saves them on the PC, or uploads them when there is a case number.
     async collect(caseNumber) {
       if (!this.canDownload) {
         return;
       }
 
-      const days = this.days;
-      const cluster = this.cluster;
-      const nodes = [...this.targetNodes];
-      // The run outlives this component when the page is navigated away
-      // from, so it must not touch the instance once started.
-      const ctx = this.ctx;
-      const notify = this.notify;
-      const obfuscate = pageState.obfuscate;
-
-      // With several nodes targeted, collect the cluster information once
-      // instead of repeating it in every bundle: the designated node (a ready
-      // control-plane node if there is one) collects both scopes (-C -N), and
-      // every other node collects node information only (-N). No node's own
-      // information is lost, and the cluster information appears exactly once.
-      let clusterScopeNode = null;
-
-      if (nodes.length > 1) {
-        const controlPlanes = nodes.filter(isControlPlane);
-
-        clusterScopeNode = controlPlanes.find(isReady) || nodes.find(isReady) || controlPlanes[0] || nodes[0];
-      }
-
-      const scopeFor = (node) => (!clusterScopeNode || node === clusterScopeNode ? 'both' : 'node');
-
-      const scopeLabelKeys = {
-        cluster: 'sr.logDownloads.scopeCluster',
-        node: 'sr.logDownloads.scopeNode',
-        both: 'sr.logDownloads.scopeBoth'
-      };
-
-      pageState.days = days;
-      pageState.running = true;
-      pageState.cancelling = false;
-      pageState.caseNumber = caseNumber;
-      controller = new AbortController();
-      const { signal } = controller;
-      pageState.runs = nodes.map((node) => ({
-        node: node.metadata.name,
-        scopeLabel: this.t(scopeLabelKeys[scopeFor(node)]),
-        state: 'running',
-        message: this.t('sr.supportBundle.phaseStarting'),
-        progress: 0,
-        filename: null
-      }));
-
-      try {
-        const { registry, concurrency } = await getLogDownloadsSettings(ctx);
-
-        await collectNodeBundles(
-          ctx,
-          cluster,
-          nodes.map((node) => ({ nodeName: node.metadata.name, scope: scopeFor(node) })),
-          days,
-          registry,
-          {
-            notify,
-            obfuscate,
-            signal,
-            concurrency,
-            upload: caseNumber
-              ? {
-                  caseNumber,
-                  send: async (i, file, onSent) => {
-                    if (file.size > MAX_ATTACHMENT_BYTES) {
-                      throw new Error(translate(ctx, 'sr.supportBundle.uploadTooLarge'));
-                    }
-                    try {
-                      await attachFile(caseNumber, file, { signal, onProgress: onSent });
-                    } catch (err) {
-                      if (!signal.aborted) {
-                        pageState.runs[i] = { ...pageState.runs[i], file };
-                      }
-                      throw err;
-                    }
-                  }
-                }
-              : undefined,
-            onProgress: (i, p) => {
-              pageState.runs[i] = { ...pageState.runs[i], ...p };
-            }
-          }
-        );
-      } finally {
-        pageState.running = false;
-        pageState.cancelling = false;
-        controller = null;
-      }
+      await startBundleRun(
+        this.ctx,
+        {
+          cluster: this.cluster,
+          nodeName: bundleRun.nodeName,
+          nodes: this.targetNodes,
+          days: this.days,
+          obfuscate: bundleRun.obfuscate
+        },
+        { caseNumber }
+      );
     },
 
-    // Sends the bundles again whose upload failed, one after the other. Like collect(), it must
-    // not touch the instance once started.
-    async retryUpload() {
-      if (!this.canRetryUpload) {
-        return;
-      }
-
-      const ctx = this.ctx;
-      const { caseNumber, runs } = pageState;
-      const update = (i, change) => {
-        runs[i] = { ...runs[i], ...change };
-      };
-      const failed = runs.map((run, i) => ({ i, file: run.file })).filter(({ file }) => file);
-
-      pageState.running = true;
-      pageState.cancelling = false;
-      controller = new AbortController();
-      const { signal } = controller;
-      const show = (i, file, sent) => {
-        const { progress, message } = uploadProgress(ctx, caseNumber, sent, file.size);
-
-        update(i, { state: 'running', progress, message });
-      };
-
-      failed.forEach(({ i, file }) => show(i, file, 0));
-
-      for (const { i, file } of failed) {
-        try {
-          await attachFile(caseNumber, file, { signal, onProgress: (sent) => show(i, file, sent) });
-          update(i, {
-            state: 'success',
-            progress: 100,
-            message: translate(ctx, 'sr.supportBundle.uploaded', { filename: file.name, number: caseNumber }),
-            file: null
-          });
-        } catch (err) {
-          // Still there after a cancel as well: the bundle has already been collected
-          update(i, {
-            state: signal.aborted ? 'cancelled' : 'error',
-            message: signal.aborted
-              ? translate(ctx, 'sr.supportBundle.uploadCancelled')
-              : translate(ctx, 'sr.supportBundle.failed', { error: err?.message || String(err) })
-          });
-        }
-      }
-      pageState.running = false;
-      pageState.cancelling = false;
-      controller = null;
+    retryUpload() {
+      return retryBundleUpload(this.ctx);
     },
 
-    // Stops every run of the current download: each collect notices the abort
-    // between its steps, and its cleanup deletes the collector pod, which also
-    // ends the collection script on the node. Nothing is downloaded. The rows
-    // settle as cancelled (or stay success where the bundle already arrived),
-    // and running clears when the last collect finishes its cleanup.
     cancel() {
-      if (!pageState.running || pageState.cancelling) {
-        return;
-      }
-
-      pageState.cancelling = true;
-      controller?.abort();
+      cancelBundleRun();
     }
   }
 };
