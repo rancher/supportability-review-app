@@ -1,11 +1,11 @@
 <script>
 import AppModal from '@shell/components/AppModal';
 import { Banner } from '@components/Banner';
-import { LabeledInput } from '@components/Form/LabeledInput';
+import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { RadioGroup } from '@components/Form/Radio';
 import { formatSi } from '@shell/utils/units';
 import { MAX_ATTACHMENT_BYTES, attachFile } from '../utils/case-attachment';
-import { MAX_CASE_DESCRIPTION, createSupportCase, descriptionLength } from '../utils/support-case';
+import { MAX_CASE_DESCRIPTION, createSupportCase, descriptionLength, listSupportCases } from '../utils/support-case';
 
 const EXISTING = 'existing';
 const NEW = 'new';
@@ -15,7 +15,7 @@ const NEW = 'new';
 export default {
   name: 'CaseUploadDialog',
 
-  components: { AppModal, Banner, LabeledInput, RadioGroup },
+  components: { AppModal, Banner, LabeledSelect, RadioGroup },
 
   emits: ['close'],
 
@@ -26,7 +26,10 @@ export default {
       // { file, sent, state: waiting | sending | success | error | cancelled, error }
       items: [],
       target: EXISTING,
-      existingNumber: '',
+      cases: [],
+      casesLoading: false,
+      casesError: null,
+      existingNumber: null,
       description: '',
       // Set once the new case exists, so that sending again does not create another one
       createdNumber: null,
@@ -43,12 +46,27 @@ export default {
       ];
     },
 
+    caseOptions() {
+      return this.cases.map(({ number, createdAt, summary }) => {
+        const created = new Date(createdAt);
+
+        return {
+          value: number,
+          label: this.t(
+            'sr.caseUpload.option',
+            { number, created: isNaN(created) ? createdAt : created.toLocaleString(), summary },
+            true
+          )
+        };
+      });
+    },
+
     isNew() {
       return this.target === NEW;
     },
 
     caseNumber() {
-      return this.isNew ? this.createdNumber : String(this.existingNumber).trim();
+      return this.isNew ? this.createdNumber : this.existingNumber;
     },
 
     length() {
@@ -60,9 +78,7 @@ export default {
     },
 
     validTarget() {
-      return this.isNew
-        ? !this.tooLong && this.description.trim().length > 0
-        : /^[1-9][0-9]{0,17}$/.test(this.caseNumber);
+      return this.isNew ? !this.tooLong && this.description.trim().length > 0 : !!this.caseNumber;
     },
 
     canReview() {
@@ -80,11 +96,28 @@ export default {
     }
   },
 
+  mounted() {
+    this.loadCases();
+  },
+
   beforeUnmount() {
     this.controller?.abort();
   },
 
   methods: {
+    async loadCases() {
+      this.casesLoading = true;
+      this.casesError = null;
+      try {
+        this.cases = await listSupportCases();
+      } catch (err) {
+        console.error('Failed to list the support cases:', err);
+        this.casesError = err?.message || String(err);
+      } finally {
+        this.casesLoading = false;
+      }
+    },
+
     addFiles(event) {
       for (const file of Array.from(event.target.files || [])) {
         if (!this.items.some((item) => item.file.name === file.name && item.file.size === file.size)) {
@@ -235,12 +268,23 @@ export default {
 
       <template v-if="step === 'edit'">
         <RadioGroup v-model:value="target" name="sr-case-upload-target" :options="targetOptions" row />
-        <LabeledInput
-          v-if="!isNew"
-          v-model:value="existingNumber"
-          :label="t('sr.caseUpload.number')"
-          required
-          data-testid="sr-case-upload-number" />
+        <template v-if="!isNew">
+          <LabeledSelect
+            v-model:value="existingNumber"
+            :options="caseOptions"
+            :label="t('sr.caseUpload.case')"
+            :loading="casesLoading"
+            :searchable="true"
+            required
+            data-testid="sr-case-upload-case" />
+          <div v-if="casesError" class="text-error" data-testid="sr-case-upload-list-error">
+            {{ t('sr.caseUpload.listFailed', { error: casesError }, true) }}
+            <button type="button" class="btn role-link btn-sm" @click="loadCases">
+              {{ t('sr.caseUpload.retry') }}
+            </button>
+          </div>
+          <div v-else-if="!casesLoading && !cases.length">{{ t('sr.caseUpload.noCases') }}</div>
+        </template>
         <template v-else>
           <label for="sr-case-upload-description">{{ t('sr.liz.case.description') }}</label>
           <textarea
