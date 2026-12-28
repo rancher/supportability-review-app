@@ -1,15 +1,19 @@
 <script>
 import day from 'dayjs';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
 import { MANAGEMENT } from '@shell/config/types';
-import { stringFor } from '@shell/plugins/i18n';
 import { filterOnlyKubernetesClusters } from '@shell/utils/cluster';
 import { getVersionInfo } from '@shell/utils/version';
 import { Banner } from '@components/Banner';
 import { SUPPORTABILITY_REVIEW_CRD_IDS, SUPPORTABILITY_REVIEW_STORE, SR_APP_PAGES } from '../config/types';
-import { createRoute } from '../utils/custom-routing';
+import ItemActions from './dashboard/ItemActions.vue';
+import ItemCard from './dashboard/ItemCard.vue';
+import ItemRemediation from './dashboard/ItemRemediation.vue';
+import PrimeBenefits from './dashboard/PrimeBenefits.vue';
+import PrimeGem from './dashboard/PrimeGem.vue';
+import dashboardText from '../mixins/dashboard-text';
 import healthRuns from '../mixins/health-runs';
+import { createRoute } from '../utils/custom-routing';
+import { engineLocation, lizLocation } from '../utils/dashboard-routes';
 import { dateTimeFormat } from '../utils/date-format';
 import { isRancherPrime } from '../utils/review-bundle';
 import { helperData } from '../utils/helper-data';
@@ -39,65 +43,12 @@ const PRIME_FIX_CHECK = '5.4';
 let savedDesign = DEFAULT_DESIGN;
 let savedMoreOpen = false;
 
-// The mockup's dvBenefits for the All Prime benefits popup. The "Relevant to
-// you" lines stay out: they name the mockup's invented environment. The texts
-// live in the l10n file under sr.dashboard.benefits.items
-const PRIME_BENEFITS = [
-  { group: 'support', key: 'sla' },
-  { group: 'support', key: 'cncf' },
-  { group: 'support', key: 'assistant' },
-  { group: 'security', key: 'maint' },
-  { group: 'security', key: 'patch' },
-  { group: 'security', key: 'cve' },
-  { group: 'security', key: 'appCollection' },
-  { group: 'security', key: 'registry' },
-  { group: 'compliance', key: 'certifiedStack' },
-  { group: 'compliance', key: 'provenance' },
-  { group: 'lifecycle', key: 'enterpriseLifecycle' },
-  { group: 'lifecycle', key: 'inPlaceMove' },
-  { group: 'operations', key: 'liz' },
-  { group: 'operations', key: 'virtualClusters' },
-  { group: 'operations', key: 'idp' },
-  { group: 'operations', key: 'earlyAccess' }
-];
-
-// The mockup's per-benefit Font Awesome icons, drawn inline: the runtime icon
-// font has none of them. 24x24 markup stroked with currentColor, like the
-// diamond; one entry per key of the list above
-const BENEFIT_ICONS = {
-  sla: '<path d="M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5a9 9 0 0 1 18 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
-  cncf: '<path d="M3 13h7v7H3zM14 13h7v7h-7zM8.5 3h7v7h-7z"/>',
-  assistant: '<path d="M13 2 3 14h7l-1 8 10-12h-7z"/>',
-  maint:
-    '<path d="M6 3v12"/><path d="M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M18 9a9 9 0 0 1-9 9"/>',
-  patch:
-    '<g transform="rotate(45 12 12)"><path d="M5 9h14a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6"/><path d="M10 12h.01M12 12h.01M14 12h.01"/></g>',
-  cve: '<path d="M12 5a7 7 0 0 1 7 7v2a7 7 0 0 1-14 0v-2a7 7 0 0 1 7-7"/><path d="M3 14h3m12 0h3M6 18l2-1.5m10 1.5-2-1.5"/><path d="M4 4 20 20"/>',
-  appCollection:
-    '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
-  registry:
-    '<path d="M22 8.5V20a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8.5"/><path d="m2 8 10-5 10 5"/><path d="M7 21v-8h10v8"/><path d="M7 16.5h10"/>',
-  certifiedStack:
-    '<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/>',
-  provenance:
-    '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6"/><path d="M14 2v6h5"/><path d="M8 17c1-2.2 2 1.2 3.4-1s1.6 1 3-1"/>',
-  enterpriseLifecycle:
-    '<path d="M8 2v4m8-4v4"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
-  inPlaceMove: '<path d="m8 3-4 4 4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
-  liz: '<path d="M4 20 14 10m-2-2 4 4"/><path d="M17 3v4m-2-2h4"/>',
-  virtualClusters:
-    '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M12 8v3M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/>',
-  idp: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M5.5 15.5c1.2-1.6 3.8-1.6 5 0"/><path d="M14 9h4m-4 3h4m-4 3h2"/>',
-  earlyAccess:
-    '<path d="M10 2v7.5L4.6 18.6A2 2 0 0 0 6.3 21h11.4a2 2 0 0 0 1.7-2.4L14 9.5V2"/><path d="M8.5 2h7"/><path d="M7 15h10"/>'
-};
-
 export default {
   name: 'DashboardView',
 
-  components: { Banner },
+  components: { Banner, ItemActions, ItemCard, ItemRemediation, PrimeBenefits, PrimeGem },
 
-  mixins: [healthRuns],
+  mixins: [healthRuns, dashboardText],
 
   data() {
     return {
@@ -184,10 +135,6 @@ export default {
       }
 
       return this.registrationReadable ? productRegistration(this.$store) : { state: 'unknown' };
-    },
-
-    registrationLocation() {
-      return { path: '/c/_/settings/registration' };
     },
 
     certEvents() {
@@ -378,23 +325,6 @@ export default {
           { key: 'cluster', count: cluster }
         ].filter((p) => p.count > 0)
       };
-    },
-
-    // The popup's list, grouped in the order the constant lists it
-    benefitGroups() {
-      const groups = [];
-
-      for (const b of PRIME_BENEFITS) {
-        const last = groups[groups.length - 1];
-
-        if (!last || last.group !== b.group) {
-          groups.push({ group: b.group, items: [b.key] });
-        } else {
-          last.items.push(b.key);
-        }
-      }
-
-      return groups;
     }
   },
 
@@ -415,15 +345,6 @@ export default {
   },
 
   methods: {
-    // Overrides the global t(): it HTML-escapes the result by default, which
-    // would show ' and & in these labels as &#39; and &amp; — the bindings
-    // are text nodes that Vue already escapes, so translating raw is the
-    // right side of the double escape. Nothing else injects translations as
-    // HTML; the remediation markdown is sanitized separately.
-    t(key, args) {
-      return stringFor(this.$store, key, args || {}, true);
-    },
-
     // Reads the EOM/EOL dates and the support matrix, and the certificate
     // expiry events; the Engine's runs and the clusters stay current through
     // the watches findAll started
@@ -468,104 +389,16 @@ export default {
       savedMoreOpen = this.moreOpen;
     },
 
-    engineLocation(item) {
-      const location = createRoute(SR_APP_PAGES.HEALTH_ENGINE, {});
+    engineLocation,
 
-      if (item?.runId) {
-        location.query = { run: item.runId };
-      }
-
-      return location;
-    },
-
-    lizLocation(item) {
-      const location = createRoute(SR_APP_PAGES.LIZ, {});
-
-      if (item?.lizPrompt) {
-        location.query = { ask: item.lizPrompt };
-      }
-
-      return location;
-    },
+    lizLocation,
 
     summaryLocation() {
       return createRoute(SR_APP_PAGES.CLUSTER_SUMMARY, {});
     },
 
-    itemTitle(item) {
-      return item.title || this.t(item.titleKey, item.params);
-    },
-
-    itemDetail(item) {
-      return item.detail || (item.detailKey ? this.t(item.detailKey, item.detailParams || item.params) : '');
-    },
-
-    // The report's remediation texts are written in markdown; render them and
-    // sanitize what comes back, since the text rode in on a cluster's report.
-    // The generated items' l10n details stay plain text.
-    itemDetailHtml(item) {
-      const text = this.itemDetail(item);
-
-      return text ? DOMPurify.sanitize(marked.parse(text)) : '';
-    },
-
-    categoryLabel(item) {
-      return this.t(`sr.dashboard.categories.${item.category}`);
-    },
-
-    // What a row names as its problem type: an engine finding shows the
-    // Category the report itself carries, the way the Engine page does. The
-    // mockup's six groups stay for the generated items and for findings the
-    // analyzer left uncategorized. `category` and the grouping logic are
-    // untouched: every card names its row with this.
-    categoryText(item) {
-      return (item.fromReport && item.findingCategory) || this.categoryLabel(item);
-    },
-
     severityLabel(item) {
       return this.t(`sr.dashboard.severity.${item.severity}`);
-    },
-
-    // The when-chip: a countdown to a dated impact, or the word for now/ongoing
-    whenLabel(item) {
-      const days = item.urgency;
-
-      if (days === undefined) {
-        return this.t('sr.dashboard.when.ongoing');
-      }
-      if (days < 0) {
-        return this.t('sr.dashboard.when.overdue');
-      }
-      if (days === 0) {
-        return this.t('sr.dashboard.when.now');
-      }
-
-      return this.t('sr.dashboard.when.inDays', { days });
-    },
-
-    // The big countdown: design 2's cards and design 3's
-    countdown(item) {
-      const days = item.urgency;
-
-      if (days === undefined) {
-        return { value: this.t('sr.dashboard.when.ongoing'), word: true };
-      }
-      if (days < 0) {
-        return { value: this.t('sr.dashboard.when.overdue'), word: true };
-      }
-      if (days === 0) {
-        return { value: this.t('sr.dashboard.when.now'), word: true };
-      }
-
-      return {
-        value: days,
-        word: false,
-        unit: days === 1 ? this.t('sr.dashboard.when.dayLeft') : this.t('sr.dashboard.when.daysLeft', { days })
-      };
-    },
-
-    deadlineLabel(item) {
-      return item.deadline ? day(item.deadline).format('MMM D') : this.whenLabel(item);
     },
 
     // The mockup P2's track position: overdue items sit at the left edge,
@@ -606,10 +439,6 @@ export default {
     // no check number, so the badge stays off for both
     primeLine(item) {
       return String(item.checkId || '').startsWith(PRIME_FIX_CHECK);
-    },
-
-    benefitIcon(key) {
-      return BENEFIT_ICONS[key] || '';
     }
   }
 };
@@ -672,21 +501,7 @@ export default {
          the button that goes nowhere is the mockup's, kept on purpose -->
     <div v-if="design === 1 && isPrime !== true" class="dv-upsell" data-testid="sr-overview-upsell">
       <div class="dv-upsell-icon">
-        <!-- icon-gem is not in the runtime icon font, so the diamond is
-             inline: a cut gem in the Prime green the tile colors itself with -->
-        <svg
-          viewBox="0 0 24 24"
-          width="22"
-          height="22"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linejoin="round"
-          aria-hidden="true">
-          <path d="M6 3h12l4 6-10 13L2 9Z" />
-          <path d="M11 3 8 9l4 13 4-13-3-6" />
-          <path d="M2 9h20" />
-        </svg>
+        <PrimeGem :size="22" />
       </div>
       <div>
         <div class="dv-upsell-title">{{ t('sr.dashboard.upsell.title') }}</div>
@@ -731,51 +546,18 @@ export default {
                    after the severity pill: the cluster list can be long, and
                    behind it the badge would wander out of sight -->
               <span v-if="primeLine(item)" class="ov-pill prime">
-                <svg
-                  viewBox="0 0 24 24"
-                  width="11"
-                  height="11"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linejoin="round"
-                  aria-hidden="true">
-                  <path d="M6 3h12l4 6-10 13L2 9Z" />
-                  <path d="M11 3 8 9l4 13 4-13-3-6" />
-                  <path d="M2 9h20" />
-                </svg>
+                <PrimeGem :size="11" :stroke-width="2" />
                 {{ t('sr.dashboard.primeFix') }}
               </span>
               <span class="ov-cat">{{ categoryText(item) }}</span>
               <code v-for="w in item.where" :key="w">{{ w }}</code>
             </div>
             <div class="v1-title">{{ itemTitle(item) }}</div>
-            <div v-if="itemDetail(item)" class="dv-warn" :class="item.severity">
-              <strong>
-                <svg class="dv-warn-icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
-                </svg>
-                {{ t('sr.dashboard.remediation') }}
-              </strong>
-              <!-- The markdown of a report remediation, run through DOMPurify -->
-              <!-- eslint-disable-next-line vue/no-v-html -->
-              <span v-if="item.fromReport" class="dv-md" v-html="itemDetailHtml(item)" />
-              <template v-else>{{ itemDetail(item) }}</template>
-            </div>
+            <ItemRemediation :item="item" />
           </div>
           <div class="v1-side">
             <span class="ov-when" :class="item.severity">{{ whenLabel(item) }}</span>
-            <div class="v1-actions">
-              <router-link v-if="item.lizPrompt" :to="lizLocation(item)" class="btn btn-sm dv-btn-primary dv-liz">
-                {{ t('sr.dashboard.fixLiz') }}
-              </router-link>
-              <router-link v-if="item.toRegistration" :to="registrationLocation" class="btn btn-sm dv-btn-primary">
-                {{ t('sr.dashboard.register') }}
-              </router-link>
-              <router-link v-if="item.fromReport" :to="engineLocation(item)" class="btn btn-sm role-secondary">
-                {{ t('sr.dashboard.viewFinding') }}
-              </router-link>
-            </div>
+            <ItemActions class="v1-actions" :item="item" />
           </div>
         </div>
         <div v-if="!c1Top.length" class="ov-empty">
@@ -843,40 +625,7 @@ export default {
         <span class="dv-small">{{ t('sr.dashboard.attention.hintUrgent') }}</span>
       </div>
       <div class="v2-grid" data-testid="sr-overview-attention">
-        <div v-for="(item, i) in urgent" :key="item.id" class="v2-card" :class="item.severity">
-          <div class="v2-order">{{ i + 1 }} · {{ categoryText(item) }}</div>
-          <div class="v2-count">
-            <span class="v2-num" :class="{ word: countdown(item).word }">{{ countdown(item).value }}</span>
-            <span class="v2-unit">{{ countdown(item).unit }}</span>
-          </div>
-          <div class="v2-title">{{ itemTitle(item) }}</div>
-          <div class="v2-meta">
-            <code v-for="w in item.where" :key="w">{{ w }}</code>
-          </div>
-          <div v-if="itemDetail(item)" class="dv-warn" :class="item.severity">
-            <strong>
-              <svg class="dv-warn-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
-              </svg>
-              {{ t('sr.dashboard.remediation') }}
-            </strong>
-            <!-- The markdown of a report remediation, run through DOMPurify -->
-            <!-- eslint-disable-next-line vue/no-v-html -->
-            <span v-if="item.fromReport" class="dv-md" v-html="itemDetailHtml(item)" />
-            <template v-else>{{ itemDetail(item) }}</template>
-          </div>
-          <div class="v2-actions">
-            <router-link v-if="item.lizPrompt" :to="lizLocation(item)" class="btn btn-sm dv-btn-primary dv-liz">
-              {{ t('sr.dashboard.fixLiz') }}
-            </router-link>
-            <router-link v-if="item.toRegistration" :to="registrationLocation" class="btn btn-sm dv-btn-primary">
-              {{ t('sr.dashboard.register') }}
-            </router-link>
-            <router-link v-if="item.fromReport" :to="engineLocation(item)" class="btn btn-sm role-secondary">
-              {{ t('sr.dashboard.viewFinding') }}
-            </router-link>
-          </div>
-        </div>
+        <ItemCard v-for="(item, i) in urgent" :key="item.id" :item="item" :rank="i + 1" />
         <div v-if="!urgent.length" class="v2-card ov-empty all">
           <template v-if="!report">{{ t('sr.dashboard.attention.noRunText') }}</template>
           <template v-else>{{ t('sr.dashboard.attention.allClear') }}</template>
@@ -923,48 +672,15 @@ export default {
       </div>
 
       <div class="v2-grid" data-testid="sr-overview-attention">
-        <div
+        <!-- Every card on this design has a date: the list above filters
+             on it, so the dates and the track's markers always agree -->
+        <ItemCard
           v-for="(item, i) in c3Items"
           :id="`c3-card-${item.id}`"
           :key="item.id"
-          class="v2-card"
-          :class="item.severity">
-          <div class="v2-order">{{ i + 1 }} · {{ categoryText(item) }}</div>
-          <div class="v2-count">
-            <span class="v2-num" :class="{ word: countdown(item).word }">{{ countdown(item).value }}</span>
-            <span class="v2-unit">{{ countdown(item).unit }}</span>
-          </div>
-          <!-- Every card on this design has a date: the list above filters
-               on it, so this row and the track's markers always agree -->
-          <div class="v2-meta">{{ deadlineLabel(item) }}</div>
-          <div class="v2-title">{{ itemTitle(item) }}</div>
-          <div class="v2-meta">
-            <code v-for="w in item.where" :key="w">{{ w }}</code>
-          </div>
-          <div v-if="itemDetail(item)" class="dv-warn" :class="item.severity">
-            <strong>
-              <svg class="dv-warn-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
-              </svg>
-              {{ t('sr.dashboard.remediation') }}
-            </strong>
-            <!-- The markdown of a report remediation, run through DOMPurify -->
-            <!-- eslint-disable-next-line vue/no-v-html -->
-            <span v-if="item.fromReport" class="dv-md" v-html="itemDetailHtml(item)" />
-            <template v-else>{{ itemDetail(item) }}</template>
-          </div>
-          <div class="v2-actions">
-            <router-link v-if="item.lizPrompt" :to="lizLocation(item)" class="btn btn-sm dv-btn-primary dv-liz">
-              {{ t('sr.dashboard.fixLiz') }}
-            </router-link>
-            <router-link v-if="item.toRegistration" :to="registrationLocation" class="btn btn-sm dv-btn-primary">
-              {{ t('sr.dashboard.register') }}
-            </router-link>
-            <router-link v-if="item.fromReport" :to="engineLocation(item)" class="btn btn-sm role-secondary">
-              {{ t('sr.dashboard.viewFinding') }}
-            </router-link>
-          </div>
-        </div>
+          :item="item"
+          :rank="i + 1"
+          show-date />
         <!-- Not allClear: undated findings may well exist, there is just
              nothing dated to count down to -->
         <div v-if="!c3Items.length" class="v2-card ov-empty all">
@@ -1000,17 +716,7 @@ export default {
               <span>· {{ categoryText(item) }} · {{ whenLabel(item) }}</span>
             </div>
           </div>
-          <div class="dv-more-actions">
-            <router-link v-if="item.lizPrompt" :to="lizLocation(item)" class="btn btn-sm dv-btn-primary dv-liz">
-              {{ t('sr.dashboard.fixLiz') }}
-            </router-link>
-            <router-link v-if="item.toRegistration" :to="registrationLocation" class="btn btn-sm dv-btn-primary">
-              {{ t('sr.dashboard.register') }}
-            </router-link>
-            <router-link v-if="item.fromReport" :to="engineLocation(item)" class="btn btn-sm role-secondary">
-              {{ t('sr.dashboard.viewFinding') }}
-            </router-link>
-          </div>
+          <ItemActions class="dv-more-actions" :item="item" />
         </div>
         <div v-if="!shownRest.length && !top.length && !report" class="ov-empty">
           {{ t('sr.dashboard.attention.noRunText') }}
@@ -1112,85 +818,10 @@ export default {
       </div>
     </div>
 
-    <!-- ============ All Prime benefits popup ============
-         The mockup's modal-prime-benefits: the upsell buttons open it in
-         place of going out to the website. Community only in practice, since
-         every button that leads here is gated the same way -->
-    <div
-      v-if="benefitsOpen"
-      class="dv-modal"
-      data-testid="sr-overview-prime-benefits"
-      @click.self="benefitsOpen = false">
-      <div class="dv-modal-card" role="dialog" aria-modal="true">
-        <div class="dv-modal-head">
-          <h3>
-            <!-- icon-gem is not in the runtime icon font, so the diamond is
-                 inline, like in the upsell banner -->
-            <svg
-              viewBox="0 0 24 24"
-              width="20"
-              height="20"
-              fill="none"
-              stroke="var(--ov-prime)"
-              stroke-width="1.8"
-              stroke-linejoin="round"
-              aria-hidden="true">
-              <path d="M6 3h12l4 6-10 13L2 9Z" />
-              <path d="M11 3 8 9l4 13 4-13-3-6" />
-              <path d="M2 9h20" />
-            </svg>
-            {{ t('sr.dashboard.benefits.title') }}
-          </h3>
-          <button type="button" class="btn role-primary btn-sm" @click="benefitsOpen = false">
-            <i class="icon icon-close" />
-          </button>
-        </div>
-        <div class="dv-modal-body">
-          <template v-for="group in benefitGroups" :key="group.group">
-            <div class="dv-ben-group">{{ t(`sr.dashboard.benefits.groups.${group.group}`) }}</div>
-            <div v-for="b in group.items" :key="b" class="dv-ben">
-              <span class="dv-ben-icon">
-                <!-- The markup is the static BENEFIT_ICONS constant, not data -->
-                <!-- eslint-disable vue/no-v-html -->
-                <svg
-                  viewBox="0 0 24 24"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  v-html="benefitIcon(b)"></svg>
-                <!-- eslint-enable vue/no-v-html -->
-              </span>
-              <div class="dv-ben-text">
-                <div class="dv-ben-title">{{ t(`sr.dashboard.benefits.items.${b}.title`) }}</div>
-                <div class="dv-ben-desc">{{ t(`sr.dashboard.benefits.items.${b}.desc`) }}</div>
-              </div>
-              <!-- The compliance rows build on the same open source code:
-                   Prime attests them, it does not withhold them, so the
-                   Not in Community badge would be the wrong word there -->
-              <span v-if="group.group !== 'compliance'" class="dv-ben-badge ov-pill info">
-                {{ t('sr.dashboard.benefits.notInCommunity') }}
-              </span>
-            </div>
-          </template>
-        </div>
-        <div class="dv-modal-foot">
-          <span class="dv-ben-note">{{ t('sr.dashboard.benefits.footnote') }}</span>
-          <div class="dv-modal-actions">
-            <button type="button" class="btn role-secondary" @click="benefitsOpen = false">
-              {{ t('generic.close') }}
-            </button>
-            <router-link :to="lizLocation()" class="btn dv-btn-primary dv-liz" @click="benefitsOpen = false">
-              {{ t('sr.dashboard.benefits.planLiz') }}
-            </router-link>
-          </div>
-        </div>
-      </div>
-    </div>
+    <!-- The upsell buttons open it in place of going out to the website.
+         Community only in practice, since every button that leads here is
+         gated the same way -->
+    <PrimeBenefits v-if="benefitsOpen" @close="benefitsOpen = false" />
   </div>
 </template>
 
@@ -1419,83 +1050,6 @@ export default {
     }
   }
 
-  .dv-warn {
-    margin-top: 6px;
-    padding: 8px 11px;
-    border-radius: 6px;
-    font-size: 12.5px;
-    line-height: 1.45;
-    background: var(--ov-info-soft);
-
-    strong {
-      font-weight: 700;
-      // The label stands a little apart from the remediation text it leads
-      margin-right: 8px;
-    }
-
-    .dv-warn-icon {
-      display: inline-block;
-      width: 13px;
-      height: 13px;
-      margin-right: 5px;
-      vertical-align: -2px;
-      // Same colour as the label it leads
-      fill: currentColor;
-    }
-
-    &.critical {
-      background: var(--ov-crit-soft);
-
-      strong {
-        color: var(--ov-crit-text);
-      }
-    }
-
-    &.warning {
-      background: var(--ov-warn-soft);
-
-      strong {
-        color: var(--ov-warn-text);
-      }
-    }
-  }
-
-  // Rendered markdown of a report remediation; the first paragraph flows on
-  // the label's own line, the rest take their own
-  .dv-md {
-    :deep(p) {
-      margin: 0;
-      display: inline;
-
-      &:not(:first-child) {
-        display: block;
-        margin-top: 4px;
-      }
-    }
-
-    :deep(ul),
-    :deep(ol) {
-      margin: 0 0 4px;
-      padding-left: 20px;
-    }
-
-    :deep(pre) {
-      margin: 0 0 4px;
-      padding: 6px 8px;
-      border-radius: 4px;
-      overflow-x: auto;
-      border: 1px solid var(--ov-line);
-    }
-
-    :deep(h1),
-    :deep(h2),
-    :deep(h3),
-    :deep(h4) {
-      font-size: 13px;
-      margin: 6px 0 2px;
-    }
-  }
-
   code {
     font-size: 12px;
     color: var(--muted);
@@ -1519,132 +1073,6 @@ export default {
     gap: 4px;
   }
 
-  // ---- All Prime benefits popup ----
-  .dv-modal {
-    position: fixed;
-    inset: 0;
-    z-index: 999;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-    background: rgba(15, 17, 20, 0.78);
-
-    .dv-modal-card {
-      background: var(--box-bg);
-      border: 1px solid var(--ov-line);
-      border-radius: 8px;
-      width: 100%;
-      max-width: 860px;
-      max-height: 88vh;
-      display: flex;
-      flex-direction: column;
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-      overflow: hidden;
-    }
-
-    .dv-modal-head {
-      padding: 16px 22px;
-      border-bottom: 1px solid var(--ov-line);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-
-      h3 {
-        margin: 0;
-        font-size: 16px;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-      }
-    }
-
-    // flex: 1 with min-height: 0 so a tall list scrolls inside the card
-    // instead of growing past it: the last group has to stay reachable
-    .dv-modal-body {
-      flex: 1;
-      min-height: 0;
-      padding: 22px;
-      overflow-y: auto;
-      font-size: 13.5px;
-    }
-
-    .dv-modal-foot {
-      padding: 14px 22px;
-      border-top: 1px solid var(--ov-line);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .dv-modal-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .dv-ben-group {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
-      margin: 18px 0 4px;
-
-      &:first-child {
-        margin-top: 0;
-      }
-    }
-
-    .dv-ben {
-      display: grid;
-      grid-template-columns: 30px minmax(0, 1fr) auto;
-      gap: 12px;
-      align-items: start;
-      padding: 11px 0;
-      border-top: 1px solid var(--ov-line);
-
-      .dv-ben-icon {
-        width: 30px;
-        height: 30px;
-        border-radius: 8px;
-        background: var(--ov-prime-soft);
-        color: var(--ov-prime);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-
-      .dv-ben-title {
-        font-size: 14px;
-        font-weight: 700;
-      }
-
-      .dv-ben-desc {
-        font-size: 12.5px;
-        color: var(--muted);
-        margin-top: 2px;
-        line-height: 1.45;
-      }
-
-      // The shared pill is the soft fill; here the white label needs the
-      // solid info blue under it to read
-      .dv-ben-badge {
-        white-space: nowrap;
-        margin-top: 2px;
-        color: var(--ov-info-text);
-        background: var(--ov-info);
-      }
-    }
-
-    .dv-ben-note {
-      font-size: 12px;
-      color: var(--muted);
-    }
-  }
-
   .dv-btn {
     font-size: 12px;
     padding: 5px 11px;
@@ -1654,7 +1082,8 @@ export default {
     gap: 6px;
   }
 
-  .dv-btn-primary {
+  // Also in ItemActions and PrimeBenefits
+  :deep(.dv-btn-primary) {
     background: var(--primary);
     color: var(--btn-text-color, #fff);
     border: 1px solid var(--primary);
@@ -1693,20 +1122,8 @@ export default {
   }
 
   // A little air between the Remediation label and the text beside it
-  .c1-list .dv-warn strong {
+  .c1-list .dv-warn > :deep(strong) {
     margin-right: 6px;
-  }
-
-  // Design 1's remediation block shares the row's background; only the label
-  // is coloured, in the faint countdown red design 2's rows use, so nothing competes
-  // with the critical pill
-  .c1-list .dv-warn.critical {
-    background: transparent;
-    color: inherit;
-
-    strong {
-      color: var(--ov-crit-faint);
-    }
   }
 
   // ---- C1 rows ----
@@ -1729,12 +1146,6 @@ export default {
 
     &.warning {
       border-left-color: var(--ov-warn);
-    }
-
-    // The Remediation label reads in the countdown's faint red here too,
-    // over the soft tint the row keeps (design 1)
-    .dv-warn strong {
-      color: var(--ov-crit-faint);
     }
 
     .v1-rank {
@@ -1916,80 +1327,6 @@ export default {
 
       &.all {
         grid-column: 1 / -1;
-      }
-
-      .v2-order {
-        font-size: 11px;
-        color: var(--muted);
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-      }
-
-      .v2-count {
-        display: flex;
-        align-items: baseline;
-        gap: 8px;
-      }
-
-      .v2-num {
-        font-size: 30px;
-        font-weight: 700;
-        line-height: 1;
-
-        &.word {
-          font-size: 20px;
-          text-transform: uppercase;
-          letter-spacing: 0.02em;
-        }
-      }
-
-      // The big countdown stays readable on the card but keeps the faint tone
-      // of the "If not fixed" label, not the solid critical red
-      &.critical .v2-num {
-        color: var(--ov-crit-faint);
-      }
-
-      &.warning .v2-num {
-        color: var(--ov-warn-text);
-      }
-
-      .v2-unit {
-        font-size: 12px;
-        color: var(--muted);
-        font-weight: 700;
-      }
-
-      .v2-title {
-        font-size: 14px;
-        font-weight: 700;
-        margin-top: 4px;
-      }
-
-      .v2-meta {
-        font-size: 12px;
-        color: var(--muted);
-      }
-
-      // Flat against the card, the label in the countdown's faint red
-      .dv-warn {
-        flex: 1;
-        background: var(--box-bg);
-
-        strong {
-          color: var(--ov-crit-faint);
-        }
-      }
-
-      .v2-actions {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        margin-top: 6px;
-
-        .btn {
-          justify-content: center;
-        }
       }
     }
   }
@@ -2305,21 +1642,6 @@ export default {
   @media (max-width: 1100px) {
     .dv-more {
       grid-template-columns: 1fr;
-    }
-
-    // The popup drops the icon tile and lets the footer wrap
-    .dv-modal {
-      .dv-ben {
-        grid-template-columns: minmax(0, 1fr) auto;
-
-        .dv-ben-icon {
-          display: none;
-        }
-      }
-
-      .dv-modal-foot {
-        flex-wrap: wrap;
-      }
     }
 
     .c2-grid {
