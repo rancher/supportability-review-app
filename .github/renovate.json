@@ -20,6 +20,13 @@
       "allowedVersions": "<6"
     },
     {
+      "description": "marked v13+ passes a token object to the renderer methods, which breaks the links in the Markdown component of @rancher/shell (written for marked 4.0.17). Keep v4 until @rancher/shell supports a newer version; LizMarkdown.vue then needs the same change.",
+      "matchPackageNames": [
+        "marked"
+      ],
+      "allowedVersions": "<5"
+    },
+    {
       "description": "Apply Rancher 2.15 update constraints to branch release/v2.15. Adapt baseBranchPatterns and matchBaseBranches if this repository uses different release branch names.",
       "matchBaseBranches": [
         "release/v2.15"
