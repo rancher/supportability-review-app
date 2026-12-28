@@ -346,9 +346,7 @@ export default {
         }
 
         this.health = {
-          ok: backend.store === 'ok' && relay.error === null && !!relay.model,
           store: backend.store,
-          version: backend.version,
           relay
         };
         this.healthFailed = false;
