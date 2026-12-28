@@ -1,7 +1,7 @@
 {
   "name": "supportability-review-app",
   "description": "Support Assistant UI extension",
-  "version": "4.0.0-rc.3",
+  "version": "4.0.0-rc.4",
   "private": false,
   "engines": {
     "node": ">=24"
