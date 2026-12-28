@@ -299,10 +299,8 @@ export function cancelActiveAnswers(): void {
 
 export type ChatAnswerMeta = {
   cited: string[];
-  errorsUsed: number;
   errorsOmitted: number;
   truncated: boolean;
-  run: string;
   clusters: string[];
 };
 
@@ -544,18 +542,15 @@ function fitSelection(selection: PromptSelection, digest: ChatDigest): void {
   }
 }
 
-// selectForPrompt applies §6.2: clusters → keyword and component match →
+// selectForPrompt applies §6.2: keyword and component match →
 // severity → recency → count; sample shortening before whole errors are dropped
 // from the tail.
-function selectForPrompt(digest: ChatDigest, want: string[], question: string): PromptSelection {
-  const set = new Set(want || []);
-  const clusters = (digest.clusters ?? []).filter((c) => set.size === 0 || set.has(c.id));
-  const errors = (digest.errors ?? [])
-    .filter((e) => set.size === 0 || set.has(e.cluster))
-    .map((e) => ({
-      ...e,
-      sample: Array.isArray(e.sample) ? e.sample.slice() : e.sample
-    }));
+function selectForPrompt(digest: ChatDigest, question: string): PromptSelection {
+  const clusters = digest.clusters ?? [];
+  const errors = (digest.errors ?? []).map((e) => ({
+    ...e,
+    sample: Array.isArray(e.sample) ? e.sample.slice() : e.sample
+  }));
   const keywords = questionKeywords(question);
 
   errors.sort((a, b) => {
@@ -626,10 +621,9 @@ export function prepareAnswer(
   digest: ChatDigest,
   history: ChatHistoryTurn[],
   truncated: boolean,
-  model: string,
-  clusters?: string[]
+  model: string
 ): { request: LlmChatRequest; meta: ChatAnswerMeta } {
-  const selection = selectForPrompt(digest, clusters || [], question);
+  const selection = selectForPrompt(digest, question);
   const request: LlmChatRequest = {
     model,
     messages: buildMessages(question, history, digest, selection),
@@ -639,10 +633,8 @@ export function prepareAnswer(
   };
   const meta: ChatAnswerMeta = {
     cited: selection.errors.map((e) => e.id),
-    errorsUsed: selection.errors.length,
     errorsOmitted: selection.omitted,
     truncated,
-    run: digest.runId,
     clusters: selection.clusterIDs
   };
 

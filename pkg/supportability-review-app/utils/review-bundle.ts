@@ -17,9 +17,6 @@ export const CHAT_BACKEND_URL =
 export const HEALTH_CHECK_LABEL = 'sr.cattle.io/source';
 export const HEALTH_CHECK_LABEL_VALUE = 'health-engine';
 
-// It lives with the settings now, which can change it; exported here as well, as it did.
-export { DEFAULT_SONOBUOY_NAMESPACE } from './health-settings';
-
 // spec.collectionMode of a ReviewBundle that the operator collects through Fleet, without
 // a Rancher token
 export const COLLECTION_MODE_FLEET = 'fleet';
