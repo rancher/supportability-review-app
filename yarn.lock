@@ -9461,9 +9461,9 @@ lines-and-columns@^1.1.6:
   integrity sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg==
 
 linkify-it@^6.1.2:
-  version "6.1.2"
-  resolved "https://registry.yarnpkg.com/linkify-it/-/linkify-it-6.1.2.tgz#0dbd81d48966bec3be1b8272ba6ef7cb1cf775ce"
-  integrity sha512-cSnsAHdN6l53Dnq8OWZhivjOtShE/c39QDt891RYmA8KLN9Wt8szHE63V8Z7b2tTADnFnp5/i/Y07DHRzEUnTQ==
+  version "6.1.3"
+  resolved "https://registry.yarnpkg.com/linkify-it/-/linkify-it-6.1.3.tgz#2fae78ce56fb648a1c20197d34c9b6f38930a0e2"
+  integrity sha512-yHcxDqYLKH1zUtGzqWti7aIGCwT5urnngD8wAiVsy8MV/xNobpxs9hHORUta9rG8+H9XZzszA8hs9rOlGNGeCA==
   dependencies:
     uc.micro "^3.0.0"
 
@@ -9641,9 +9641,9 @@ makeerror@1.0.12:
     tmpl "1.0.5"
 
 markdown-it@^12.0.0, markdown-it@^15.0.0:
-  version "15.2.0"
-  resolved "https://registry.yarnpkg.com/markdown-it/-/markdown-it-15.2.0.tgz#b6087b8390947adf1f815b03cff26fccb9c3eb33"
-  integrity sha512-VNZbudCJJe79woBxhGjMtsUuJ3tyh+G7hG0HQRv5QpXx0CgoprqUuGsgeFPF5SjDe1IREN5OchFqx9YWVLk3NQ==
+  version "15.3.0"
+  resolved "https://registry.yarnpkg.com/markdown-it/-/markdown-it-15.3.0.tgz#611af650bc1c4bdae5aba8ea7698721922bb12a2"
+  integrity sha512-phuQb7yf3trNLSuYOVjh21ELavvwouTD9jFqxvgY4VzYdWbcv0v2icOe4ewmcmTvl4phVxDFJorfIZBa7mMjlQ==
   dependencies:
     argparse "^3.0.4"
     entities "^8.1.0"
