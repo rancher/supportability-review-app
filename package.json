@@ -21,7 +21,7 @@
     "axios": "^1.21.0",
     "dompurify": "3.5.2",
     "marked": "^4.3.0",
-    "**/diff2html/diff": "9.0.0",
+    "**/diff2html/diff": "10.0.1",
     "**/simple-update-notifier/semver": "^7.5.2",
     "qs": "^6.17.1",
     "**/cookie-universal/cookie": "^2.0.0",
